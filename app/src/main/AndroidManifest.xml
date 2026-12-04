@@ -43,19 +43,7 @@
             </intent-filter>
         </activity>
 
-        <!-- Elenchi dei video veloci: sostituiscono quelli pesanti del sito -->
-        <activity
-            android:name=".LibraryActivity"
-            android:exported="false"
-            android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
-
-        <!-- Pagina di un video (descrizione e correlati), immagine ingrandibile -->
-        <activity
-            android:name=".VideoPageActivity"
-            android:exported="false"
-            android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
+        <!-- Immagine ingrandibile -->
         <!-- Lettori dei file scaricati: PDF (PDF.js) ed EPUB -->
         <activity
             android:name=".DocActivity"

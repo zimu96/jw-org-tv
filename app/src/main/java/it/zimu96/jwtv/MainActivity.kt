@@ -52,7 +52,7 @@ import kotlin.math.max
  * - D-pad = freccia del mouse: si muove in modo continuo e libero (come un mouse) e sparisce da ferma; il centro
  *   clicca (con una rotellina blu che conferma il clic); vicino ai bordi la pagina scorre come con un dito.
  * - I video del sito partono subito nel lettore nativo ([PlayerActivity]); le pagine dei video e i loro elenchi
- *   sono nativi e veloci ([VideoPageActivity], [LibraryActivity]); le immagini si ingrandiscono ([ImageActivity]).
+ *   sono pagine veloci con l'aspetto e l'HTML del sito ([SiteHtml]); le immagini si ingrandiscono ([ImageActivity]).
  * - Accanto a ogni video e ai pulsanti di download del sito c'è l'icona «scaricato / da scaricare» ([Intercept]);
  *   un'etichetta discreta «Scaricati» (visibile con la freccia) apre l'elenco di tutto quello che è scaricato.
  * - Indietro torna alle pagine precedenti; dalla home chiede se uscire.
@@ -61,6 +61,9 @@ import kotlin.math.max
 class MainActivity : Activity() {
     companion object {
         const val HOME = "https://www.jw.org/it/"
+
+        /** Dal lettore: dopo il video, mostra la pagina di quel video (chiave). */
+        const val EXTRA_SHOW_VIDEO = "showVideo"
     }
 
     private lateinit var root: FrameLayout
@@ -162,6 +165,16 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun openImage(url: String) {
             runOnUiThread { showImage(url) }
+        }
+
+        @JavascriptInterface
+        fun deleteItem(kind: String, id: String) {
+            runOnUiThread { deleteDownloaded(kind, id) }
+        }
+
+        @JavascriptInterface
+        fun openDoc(id: String) {
+            runOnUiThread { Offline.getDoc(this@MainActivity, id)?.let { Viewer.open(this@MainActivity, it) } }
         }
 
         @JavascriptInterface
@@ -282,6 +295,9 @@ class MainActivity : Activity() {
         // Accesso (Accedi) e cookie: la sessione resta anche dopo la chiusura dell'app
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+        w.isLongClickable = false
+        w.setOnLongClickListener { true }
+        w.isHapticFeedbackEnabled = false
         w.addJavascriptInterface(Bridge(), "JwTv")
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -289,11 +305,6 @@ class MainActivity : Activity() {
                 // Un collegamento diretto a un video: lo prende il lettore dell'app
                 Intercept.videoKey(u.toString())?.let {
                     openPlayer(it)
-                    return true
-                }
-                // La pagina principale dei video o una sua categoria: lo fa l'app, veloce, al posto del sito
-                Intercept.libraryKey(u.toString())?.let {
-                    openLibrary(it)
                     return true
                 }
                 val ok = (u.scheme == "https" || u.scheme == "http") && isJwHost(u.host)
@@ -308,6 +319,10 @@ class MainActivity : Activity() {
             // lavoro inutile a ogni pagina, quindi non lo si scarica.
             override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
                 val u = request.url.toString()
+                if (request.isForMainFrame && SiteHtml.isOurs(u)) {
+                    val html = try { SiteHtml.serve(this@MainActivity, u) } catch (e: Exception) { null }
+                    if (html != null) return WebResourceResponse("text/html", "utf-8", ByteArrayInputStream(html.toByteArray()))
+                }
                 if (u.contains("gstatic.com/cv/js/sender")) {
                     return WebResourceResponse("text/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
                 }
@@ -379,18 +394,34 @@ class MainActivity : Activity() {
     private fun openPlayer(key: String) {
         stopMove()
         cursor.hideNow()
+        val onItsPage = web.url?.contains("jwtv=video~$key") == true
         startActivity(
             Intent(this, PlayerActivity::class.java)
                 .putExtra(PlayerActivity.EXTRA_KEY, key)
-                .putExtra(PlayerActivity.EXTRA_FROM_PAGE, false)
+                .putExtra(PlayerActivity.EXTRA_FROM_PAGE, onItsPage)
         )
     }
 
-    /** Apre gli elenchi nativi dei video, partendo dalla categoria [key]. */
+    /** Mostra la pagina veloce (stile del sito) di una categoria dei video, della radice o degli scaricati. */
     private fun openLibrary(key: String) {
-        stopMove()
-        cursor.hideNow()
-        startActivity(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.EXTRA_KEY, key))
+        web.loadUrl(SiteHtml.urlFor(key))
+    }
+
+    /** Dopo un video: mostra la pagina di quel video (già pronta in cache). */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getStringExtra(EXTRA_SHOW_VIDEO)?.let { web.loadUrl(SiteHtml.videoUrl(it)) }
+    }
+
+    /** Elimina un video (kind «v») o un file (kind «d») scaricato, dopo conferma, e ricarica la pagina. */
+    private fun deleteDownloaded(kind: String, id: String) {
+        Panel.confirm(this, "Eliminare il download?", "Verrà tolto dalla TV.", "Elimina", "Tieni") {
+            if (kind == "v") Offline.delete(this, id) else Offline.deleteDoc(this, id)
+            toast("Download eliminato")
+            web.reload()
+            updatePill()
+        }
     }
 
     /** Apre un'immagine del sito in un visualizzatore ingrandibile. */
@@ -594,8 +625,8 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
         l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
-        l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(LibraryActivity.ROOT) })
-        l.addView(item("Scaricati") { hideMenu(); openLibrary(LibraryActivity.OFFLINE) })
+        l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
+        l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
@@ -719,7 +750,7 @@ class MainActivity : Activity() {
                 // Sopra l'etichetta «Scaricati»: apre l'elenco invece di cliccare sulla pagina
                 if (pillContains(cursor.cx, cursor.cy)) {
                     clickHeld = false
-                    openLibrary(LibraryActivity.OFFLINE)
+                    openLibrary(SiteHtml.OFFLINE_KEY)
                     return
                 }
                 clickDownTime = SystemClock.uptimeMillis()

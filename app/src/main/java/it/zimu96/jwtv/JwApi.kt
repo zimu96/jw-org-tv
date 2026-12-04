@@ -25,6 +25,7 @@ object JwApi {
         val description: String,
         val category: String?,
         val image: String?,
+        val imageLarge: String?,
         val seconds: Int
     )
 
@@ -98,6 +99,7 @@ object JwApi {
             media.optString("description"),
             media.optString("primaryCategory").ifBlank { null },
             image(media),
+            imageLarge(media),
             media.optDouble("duration", 0.0).toInt()
         )
     }
@@ -112,6 +114,24 @@ object JwApi {
         }
         return null
     }
+
+    /** La miniatura grande (per la locandina della pagina del video). */
+    private fun imageLarge(o: JSONObject?): String? {
+        val im = o?.optJSONObject("images") ?: return null
+        for ((k, v) in listOf("wss" to "lg", "lss" to "lg", "pnr" to "lg", "sqr" to "lg")) {
+            im.optJSONObject(k)?.optString(v)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return image(o)
+    }
+
+    /** Come [fetchVideo] ma aspetta la risposta (da usare fuori dal thread principale). */
+    fun videoSync(lank: String): VideoInfo? = try { loadVideo(lank) } catch (e: Exception) { null }
+
+    /** Come [fetchCategory] ma aspetta la risposta (da usare fuori dal thread principale). */
+    fun categorySync(key: String): Category? = cached(key) ?: try { loadCategory(key) } catch (e: Exception) { null }
+
+    /** Una categoria già in memoria (non fa richieste), se c'è. */
+    fun cachedCategory(key: String): Category? = cached(key)
 
     private fun parseMedia(arr: org.json.JSONArray?): List<Media> {
         val out = ArrayList<Media>()

@@ -2,8 +2,8 @@ package it.zimu96.jwtv
 
 /**
  * Riconosce nelle pagine del sito i video, gli elenchi video, le immagini e i file da scaricare, e li toglie al
- * JavaScript pesante di jw.org per darli all'app: lettore nativo ([PlayerActivity]), elenchi nativi
- * ([LibraryActivity]), immagine ingrandibile ([ImageActivity]) e download dentro l'app ([Offline]).
+ * JavaScript pesante di jw.org per darli all'app: lettore nativo ([PlayerActivity]), pagine veloci in stile sito
+ * ([SiteHtml]), immagine ingrandibile ([ImageActivity]) e download dentro l'app ([Offline]).
  * In più mette accanto a ogni video, e ai pulsanti di download del sito, l'icona di stato (scaricato o no).
  *
  * Sul sito un video si apre con un indirizzo come
@@ -14,25 +14,16 @@ package it.zimu96.jwtv
  */
 object Intercept {
     private val VIDEO = Regex("(?:mediaitems/(?:[^/#?&]+/)?|[?&]lank=)(pub-[^/#?&]+_VIDEO)", RegexOption.IGNORE_CASE)
-    private val CATEGORY = Regex("#[A-Za-z-]+/categories/(?:[^/#?]+/)*([A-Za-z0-9_]+)")
-    private val LIBRARY_PAGE = Regex("^https?://[^/]+/[A-Za-z-]+/biblioteca-digitale/video/?([?#].*)?$")
 
     /** La chiave del video dentro un indirizzo, o null se l'indirizzo non è un video. */
     fun videoKey(url: String?): String? = url?.let { VIDEO.find(it)?.groupValues?.get(1) }
 
     /**
-     * La categoria dei video da mostrare con gli elenchi nativi. Solo per la pagina principale dei video del sito
-     * (e le sue categorie): le altre pagine (le serie, i singoli video) restano del sito. null = resta il sito.
-     */
-    fun libraryKey(url: String?): String? {
-        if (url == null || !LIBRARY_PAGE.matches(url)) return null
-        return CATEGORY.find(url)?.groupValues?.get(1) ?: LibraryActivity.ROOT
-    }
-
-    /**
      * Script iniettato nelle pagine (niente simbolo del dollaro qui dentro: è una stringa Kotlin).
-     * Al clic (fase di cattura, prima del codice del sito): video, elenchi, immagini grandi e file da scaricare passano
-     * all'app; le immagini dentro un collegamento verso un'altra pagina restano normali. Il resto funziona come prima.
+     * - Nasconde il collegamento «Vai direttamente al contenuto» (serve solo a chi usa la tastiera, ma compare quando
+     *   la pagina riceve il focus) e spegne la selezione del testo e il menu che compare tenendo premuto.
+     * - Al clic (fase di cattura, prima del codice del sito): video, elenchi, immagini grandi e file da scaricare passano
+     *   all'app; le immagini dentro un collegamento verso un'altra pagina, o che sul sito non si aprono, restano normali.
      */
     const val SCRIPT = """
 (function () {
@@ -49,6 +40,20 @@ object Intercept {
   var SVG_DL = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M12 3v11m0 0l-4.5-4.5M12 14l4.5-4.5M5 20h14" stroke="#fff" stroke-width="2.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   var SVG_OK = '<svg viewBox="0 0 24 24" width="22" height="22"><path d="M5 13l4.5 4.5L19 7" stroke="#fff" stroke-width="2.8" fill="none" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+  function addStyle() {
+    if (document.getElementById('__jwtv_css')) return;
+    var host = document.head || document.documentElement;
+    if (!host) return;
+    var st = document.createElement('style');
+    st.id = '__jwtv_css';
+    st.textContent = '#screenReaderNavLinkTop,.jsSkipToContentLink{display:none!important}' +
+      '*{-webkit-user-select:none!important;user-select:none!important;-webkit-touch-callout:none!important}' +
+      'input,textarea,[contenteditable]{-webkit-user-select:text!important;user-select:text!important}';
+    host.appendChild(st);
+  }
+  addStyle();
+  document.addEventListener('contextmenu', function (e) { e.preventDefault(); }, true);
+
   function once(id) {
     var now = Date.now();
     if (id === last && now - lastAt < 2000) return false;
@@ -59,11 +64,12 @@ object Intercept {
   function inLibrary() { return /^\/[A-Za-z-]+\/biblioteca-digitale\/video\/?${'$'}/.test(location.pathname || ''); }
   function video(u) { var m = VID.exec(u || ''); return m ? m[1] : null; }
   function category(u) { var m = CAT.exec(u || ''); return (m && inLibrary()) ? m[1] : null; }
+  function catUrl(c) { return location.origin + location.pathname + '?jwtv=cat~' + c; }
   function go(u) {
     var v = video(u);
     if (v) { if (once('v' + v)) { try { JwTv.openVideo(v); } catch (e) {} } return true; }
     var c = category(u);
-    if (c) { if (once('c' + c)) { try { JwTv.openCategory(c); } catch (e) {} } return true; }
+    if (c) { if (once('c' + c)) { location.assign(catUrl(c)); } return true; }
     return false;
   }
   // Pagine di un singolo video: il lettore è dichiarato con data-jsonurl (pub=... track=... formato mp4)
@@ -185,9 +191,19 @@ object Intercept {
       else if (isDownload(a)) addMark(a);
     }
   }
+  // Il pulsante «Scarica» della pagina di un video (pagina fatta dall'app): testo secondo lo stato
+  function paintButtons() {
+    var bs = document.querySelectorAll('.__jwtv_dl');
+    for (var i = 0; i < bs.length; i++) {
+      var k = bs[i].getAttribute('data-k'), t = bs[i].querySelector('.buttonText'), pct = state.active[k];
+      if (!t) continue;
+      t.textContent = pct !== undefined ? ('Scarico ' + pct + '%') : (state.videos.indexOf(k) >= 0 ? 'Elimina download' : 'Scarica');
+    }
+  }
   function paintAll() {
     for (var i = 0; i < badges.length; i++) paintBadge(badges[i]);
     for (var j = 0; j < marks.length; j++) paintMark(marks[j]);
+    paintButtons();
   }
   // L'app lo richiama quando cambia qualcosa (download iniziato, finito, eliminato)
   window.__jwtvRefresh = function () {
@@ -199,6 +215,12 @@ object Intercept {
     var t = e.target;
     var b = closestCls(t, '__jwtv_b');
     if (b) { stop(e); try { JwTv.toggleVideo(b.getAttribute('data-k')); } catch (x) {} return; }
+    var d = closestCls(t, '__jwtv_dl');
+    if (d) { stop(e); try { JwTv.toggleVideo(d.getAttribute('data-k')); } catch (x) {} return; }
+    var del = closestCls(t, '__jwtv_del');
+    if (del) { stop(e); try { JwTv.deleteItem(del.getAttribute('data-t'), del.getAttribute('data-k')); } catch (x) {} return; }
+    var op = closestCls(t, '__jwtv_open');
+    if (op) { stop(e); try { JwTv.openDoc(op.getAttribute('data-k')); } catch (x) {} return; }
     var a = closestA(t);
     if (a) {
       if (isDownload(a)) { stop(e); try { JwTv.downloadFile(a.href, ctxTitle(a)); } catch (x) {} return; }
@@ -209,10 +231,16 @@ object Intercept {
     if (image(t)) stop(e);
   }, true);
   window.addEventListener('hashchange', function () {
+    var c = category(location.href);
+    if (c) { location.replace(catUrl(c)); return; }
     if (go(location.href)) { try { history.back(); } catch (e) {} }
   });
 
   function init() {
+    addStyle();
+    // Arrivati dal menu del sito su una categoria dei video (…/video/#it/categories/KEY): si passa alla pagina veloce
+    var c0 = category(location.href);
+    if (c0) { location.replace(catUrl(c0)); return; }
     window.__jwtvRefresh();
     decorate();
     var timer = 0;

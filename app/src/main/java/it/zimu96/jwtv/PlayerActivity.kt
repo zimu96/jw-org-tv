@@ -45,7 +45,7 @@ import kotlin.math.abs
  *   a barra nascosta: centro = play/pausa, sinistra/destra = ∓10 s (più lungo se tieni premuto), su/giù = mostra la barra;
  *   a barra visibile: i pulsanti si scorrono con sinistra/destra e si premono con il centro; giù nasconde la barra.
  * - Tasti «Scarica» / «Elimina» per vederlo offline, e «Pagina» per andare alla pagina del video con i correlati.
- * - Indietro chiude il video (o il menu delle risoluzioni, se aperto) e porta alla pagina del video ([VideoPageActivity]).
+ * - Indietro chiude il video (o il menu delle risoluzioni, se aperto) e porta alla pagina di quel video (in stile sito, [SiteHtml]).
  * - Qui NON c'è la freccia del mouse.
  */
 class PlayerActivity : Activity() {
@@ -586,7 +586,12 @@ class PlayerActivity : Activity() {
         if (leaving) return
         leaving = true
         if (!fromPage && !fileMode) {
-            startActivity(Intent(this, VideoPageActivity::class.java).putExtra(VideoPageActivity.EXTRA_KEY, key))
+            // La pagina di quel video (in stile sito) si apre nella schermata principale
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                    .putExtra(MainActivity.EXTRA_SHOW_VIDEO, key)
+            )
         }
         finish()
     }
