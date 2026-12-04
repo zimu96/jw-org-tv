@@ -258,6 +258,9 @@ class MainActivity : Activity() {
         // L'elenco principale dei video si scarica in anticipo: il primo clic sarà immediato
         JwApi.prefetch()
         SiteHtml.warm(this)
+        // Ogni apertura: se su GitHub c'è una versione più nuova chiede se aggiornare
+        Updater.cleanup(this)
+        root.postDelayed({ Updater.check(this) }, 2500)
         // La fila «Ultime novità» nella schermata iniziale della TV (in sottofondo, al massimo ogni 6 ore)
         HomeChannel.publishLatest(this)
         val startKey = intent?.data?.takeIf { it.scheme == "jwtv" && it.host == "video" }?.lastPathSegment
@@ -654,6 +657,7 @@ class MainActivity : Activity() {
         l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
         l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
+        l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
         l.addView(arrowItem)
