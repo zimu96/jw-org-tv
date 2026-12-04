@@ -1,7 +1,9 @@
 package it.zimu96.jwtv
 
+import android.content.Context
 import android.net.Uri
 import org.json.JSONObject
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 
@@ -143,7 +145,11 @@ object JwApi {
     fun videoSync(lank: String): VideoInfo? = try { loadVideo(lank) } catch (e: Exception) { null }
 
     /** Come [fetchCategory] ma aspetta la risposta (da usare fuori dal thread principale). */
-    fun categorySync(key: String): Category? = cached(key) ?: try { loadCategory(key) } catch (e: Exception) { null }
+    fun categorySync(key: String): Category? = cached(key) ?: loadDisk(key) ?: try { loadCategory(key) } catch (e: Exception) { null }
+
+    /** Sempre dalla rete (per la fila del launcher, che deve seguire il sito); la copia su disco solo se la rete manca. */
+    fun categoryFresh(key: String): Category? =
+        try { loadCategory(key) } catch (e: Exception) { null } ?: cached(key) ?: loadDisk(key)
 
     /** Una categoria già in memoria (non fa richieste), se c'è. */
     fun cachedCategory(key: String): Category? = cached(key)
@@ -165,7 +171,7 @@ object JwApi {
      * (arrivato dentro quello della categoria sopra) risponde subito; chiama [done] da un altro thread.
      */
     fun fetchCategory(key: String, done: (Category?) -> Unit) {
-        cached(key)?.let {
+        (cached(key) ?: loadDisk(key))?.let {
             done(it)
             return
         }
@@ -181,18 +187,55 @@ object JwApi {
 
     /** Scarica l'elenco principale in anticipo, così il primo clic è immediato (si chiama all'avvio dell'app). */
     fun prefetch() {
-        if (cached("VideoOnDemand") != null) return
         Thread {
             try {
-                loadCategory("VideoOnDemand")
+                val root = cached("VideoOnDemand") ?: loadDisk("VideoOnDemand") ?: loadCategory("VideoOnDemand")
+                // Poi le categorie sotto (Studio, Ragazzi, Bibbia...): il clic su una di esse è già pronto
+                root?.subs?.forEach { s ->
+                    if (cached(s.key) == null && loadDisk(s.key) == null) loadCategory(s.key)
+                }
+                cached("LatestVideos") ?: loadDisk("LatestVideos") ?: loadCategory("LatestVideos")
             } catch (e: Exception) {
                 // non importante: si riproverà al clic
             }
         }.start()
     }
 
+    // ------------------------------------------------------------------ copia su disco degli elenchi
+
+    @Volatile private var dir: File? = null
+
+    /** Dove ricordare gli elenchi tra una apertura e l'altra (si chiama all'avvio dell'app). */
+    fun init(ctx: Context) {
+        dir = File(ctx.cacheDir, "mediator").apply { mkdirs() }
+    }
+
+    private fun diskFile(key: String): File? = dir?.let { File(it, key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json") }
+
+    private fun saveDisk(key: String, json: JSONObject) {
+        try { diskFile(key)?.writeText(json.toString()) } catch (e: Exception) { /* non importante */ }
+    }
+
+    /** L'elenco ricordato su disco (fino a 7 giorni), subito; intanto lo si aggiorna in sottofondo dalla rete. */
+    private fun loadDisk(key: String): Category? {
+        return try {
+            val f = diskFile(key)
+            if (f == null || !f.exists() || System.currentTimeMillis() - f.lastModified() > 7L * 24 * 3600 * 1000) return null
+            val c = parseCategory(key, JSONObject(f.readText())) ?: return null
+            Thread { try { loadCategory(key) } catch (e: Exception) { /* resta la copia */ } }.start()
+            c
+        } catch (e: Exception) {
+            null
+        }
+    }
+
     private fun loadCategory(key: String): Category? {
         val json = get("categories/$LINGUA/${Uri.encode(key)}?detailed=0&clientType=www") ?: return null
+        saveDisk(key, json)
+        return parseCategory(key, json)
+    }
+
+    private fun parseCategory(key: String, json: JSONObject): Category? {
         val cat = json.optJSONObject("category") ?: return null
         val subsJson = cat.optJSONArray("subcategories")
         val subs = ArrayList<Sub>()

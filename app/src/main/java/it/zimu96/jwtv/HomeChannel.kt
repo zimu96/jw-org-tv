@@ -142,7 +142,7 @@ object HomeChannel {
     private fun publish(ctx: Context) {
         val (topic, grid) = try { fetchFeatured() } catch (t: Throwable) { Pair(emptyList<News>(), emptyList<News>()) }
         val videos = try {
-            JwApi.categorySync("LatestVideos")?.media.orEmpty().take(8).map {
+            JwApi.categoryFresh("LatestVideos")?.media.orEmpty().take(8).map {
                 News(it.title, "", it.image, false, it.lank, it.seconds)
             }
         } catch (t: Throwable) { emptyList() }
@@ -238,7 +238,7 @@ class HomeInitReceiver : BroadcastReceiver() {
     }
 }
 
-/** Lavoro periodico del sistema: ogni ora (con la rete) aggiorna la fila nel launcher anche se l'app è chiusa. */
+/** Lavoro periodico del sistema: ogni mezz'ora (con la rete) aggiorna la fila nel launcher anche se l'app è chiusa. */
 class HomeRefreshJob : android.app.job.JobService() {
     override fun onStartJob(params: android.app.job.JobParameters): Boolean {
         Thread {
@@ -259,7 +259,7 @@ class HomeRefreshJob : android.app.job.JobService() {
                 if (js.getPendingJob(ID) != null) return
                 js.schedule(
                     android.app.job.JobInfo.Builder(ID, android.content.ComponentName(ctx, HomeRefreshJob::class.java))
-                        .setPeriodic(60L * 60 * 1000)
+                        .setPeriodic(30L * 60 * 1000)
                         .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
                         .setPersisted(true)
                         .build()
