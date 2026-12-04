@@ -14,7 +14,7 @@ android {
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "it.zimu96.jwlibrixtv"
+        applicationId = "it.zimu96.jworgtv"
         minSdk = 29
         targetSdk = 35
         versionCode = buildNumber

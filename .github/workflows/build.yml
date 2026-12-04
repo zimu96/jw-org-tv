@@ -54,13 +54,13 @@ jobs:
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
-        run: cp app/build/outputs/apk/release/app-release.apk jw-librix-tv.apk
+        run: cp app/build/outputs/apk/release/app-release.apk jw-org-tv.apk
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: jw-librix-tv
-          path: jw-librix-tv.apk
+          name: jw-org-tv
+          path: jw-org-tv.apk
 
       # Solo a mano (Actions → Build APK → Run workflow → «Pubblica»): versione nuova nelle Releases
       - name: Pubblica nelle Releases
@@ -69,18 +69,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: 1.0.${{ github.run_number }}
         run: |
-          cp jw-librix-tv.apk "JW-LibriX-TV-$VERSION.apk"
+          cp jw-org-tv.apk "JW-ORG-TV-$VERSION.apk"
           cat > note.md <<EOT
-          **JW-LibriX TV $VERSION** (jw.org per Android TV / Google TV)
+          **JW.ORG TV $VERSION** (jw.org per Android TV / Google TV)
 
-          Scarica \`JW-LibriX-TV-$VERSION.apk\` qui sotto e installalo sulla TV (Android 10 o superiore),
+          Scarica \`JW-ORG-TV-$VERSION.apk\` qui sotto e installalo sulla TV (Android 10 o superiore),
           per esempio con l'app Downloader o con adb. Se hai già una versione installata, la nuova si installa sopra.
 
-          Download \`JW-LibriX-TV-$VERSION.apk\` below and install it on your TV (Android 10 or later),
+          Download \`JW-ORG-TV-$VERSION.apk\` below and install it on your TV (Android 10 or later),
           for example with the Downloader app or adb. It installs over a previous version.
           EOT
-          gh release create "v$VERSION" "JW-LibriX-TV-$VERSION.apk" \
-            --title "JW-LibriX-TV $VERSION" --notes-file note.md --target "$GITHUB_SHA" --latest
+          gh release create "v$VERSION" "JW-ORG-TV-$VERSION.apk" \
+            --title "JW-ORG-TV $VERSION" --notes-file note.md --target "$GITHUB_SHA" --latest
 
       # Resta solo l'APK appena creato: niente rischio di scaricare quello sbagliato
       - name: Elimina gli APK e le compilazioni vecchie

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "jw-librix-tv"
+rootProject.name = "jw-org-tv"
 include(":app")

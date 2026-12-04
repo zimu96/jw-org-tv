@@ -34,7 +34,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * JW-LibriX TV: il sito jw.org a schermo intero, pensato per Android TV / Google TV (telecomando con D-pad).
+ * JW.ORG TV: il sito jw.org a schermo intero, pensato per Android TV / Google TV (telecomando con D-pad).
  *
  * - Nessuna barra né menu in vista: solo la pagina, una sottile barra blu di caricamento in cima e la freccia.
  * - Il sito è bloccato su jw.org: i collegamenti verso altri siti non si aprono.

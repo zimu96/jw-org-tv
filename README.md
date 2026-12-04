@@ -1,4 +1,4 @@
-# JW-LibriX TV
+# JW.ORG TV
 
 App per **Android TV / Google TV** (pensata per la Chromecast con Google TV HD) che mostra il sito **jw.org** a schermo intero, con il telecomando.
 
@@ -17,7 +17,7 @@ App per **Android TV / Google TV** (pensata per la Chromecast con Google TV HD) 
 4. Rifinitura
 
 ## Installazione sulla TV
-Scarica `JW-LibriX-TV-x.y.z.apk` dalle Releases (repository privato) o dal NAS e installalo, per esempio con l'app **Downloader** o con `adb install -r`. Alla prima installazione la TV chiede di consentire le «app sconosciute» all'app usata.
+Scarica `JW.ORG-TV-x.y.z.apk` dalle Releases (repository privato) o dal NAS e installalo, per esempio con l'app **Downloader** o con `adb install -r`. Alla prima installazione la TV chiede di consentire le «app sconosciute» all'app usata.
 
 ## Compilare
 Con GitHub Actions (`.github/workflows/build.yml`): a ogni modifica, oppure a mano da **Actions → Build APK → Run workflow** (con **Pubblica** l'APK va nelle Releases). Firma con la stessa chiave dell'altra app (secret `ISESU_KEYSTORE_B64` e `ISESU_KEYSTORE_PASSWORD`).
