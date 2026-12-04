@@ -55,10 +55,20 @@ object ImageLoader {
             val bytes = c.inputStream.use { it.readBytes() }
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null // non è un'immagine
+            // Larghezza E altezza entro il limite (la TV ha poca memoria e un limite per le immagini)
             var sample = 1
-            while (bounds.outWidth / sample > maxW) sample *= 2
-            val o = BitmapFactory.Options().apply { inSampleSize = sample }
-            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+            while (bounds.outWidth / sample > maxW || bounds.outHeight / sample > maxW) sample *= 2
+            // Se la memoria non basta, si riprova più piccola invece di chiudere l'app
+            for (attempt in 0 until 3) {
+                try {
+                    val o = BitmapFactory.Options().apply { inSampleSize = sample }
+                    return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+                } catch (e: OutOfMemoryError) {
+                    sample *= 2
+                }
+            }
+            return null
         } finally {
             c.disconnect()
         }

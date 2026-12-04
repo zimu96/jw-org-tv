@@ -56,7 +56,14 @@ class CursorView(ctx: Context) : View(ctx) {
         lineTo(tip + 21f * d, tip + 18.5f * d)
         close()
     }
-    private val hideRunner = Runnable { animate().alpha(0f).setDuration(250).start() }
+    private val hideRunner = Runnable {
+        animate().alpha(0f).setDuration(250).start()
+        onHide?.invoke()
+    }
+
+    /** Chiamate quando la freccia compare e quando si nasconde (per mostrare/nascondere l'etichetta «Scaricati»). */
+    var onShow: (() -> Unit)? = null
+    var onHide: (() -> Unit)? = null
 
     private var ringOn = false
     private var ringAngle = 0f
@@ -106,6 +113,7 @@ class CursorView(ctx: Context) : View(ctx) {
         if (alpha < 1f) {
             animate().cancel()
             alpha = 1f
+            onShow?.invoke()
         }
         postDelayed(hideRunner, 3000)
     }
@@ -118,6 +126,7 @@ class CursorView(ctx: Context) : View(ctx) {
         spin.cancel()
         animate().cancel()
         alpha = 0f
+        onHide?.invoke()
     }
 
     /** Inizio del clic: parte la rotellina blu. */

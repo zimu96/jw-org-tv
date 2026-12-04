@@ -2,13 +2,15 @@ package it.zimu96.jwtv
 
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
+import android.app.Dialog
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
+import android.net.Uri
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Choreographer
@@ -19,6 +21,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
@@ -35,25 +38,29 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import kotlin.math.abs
 import kotlin.math.max
 
 /**
  * JW.ORG TV: il sito jw.org a schermo intero, pensato per Android TV / Google TV (telecomando con D-pad).
  *
  * - Nessuna barra né menu in vista: solo la pagina, una sottile barra blu di caricamento in cima e la freccia.
- * - Il sito è bloccato su jw.org: i collegamenti verso altri siti non si aprono.
- * - D-pad = freccia del mouse: si muove in modo continuo e libero (come un mouse), sparisce da ferma, il centro
- *   clicca (con una rotellina blu che conferma il clic) e ai bordi scorre la pagina.
+ * - Il sito è bloccato su jw.org (anche hub.jw.org per l'accesso): i collegamenti verso altri siti non si aprono.
+ * - D-pad = freccia del mouse: si muove in modo continuo e libero (come un mouse) e sparisce da ferma; il centro
+ *   clicca (con una rotellina blu che conferma il clic); vicino ai bordi la pagina scorre come con un dito.
  * - I video del sito partono subito nel lettore nativo ([PlayerActivity]); le pagine dei video e i loro elenchi
  *   sono nativi e veloci ([VideoPageActivity], [LibraryActivity]); le immagini si ingrandiscono ([ImageActivity]).
+ * - Accanto a ogni video e ai pulsanti di download del sito c'è l'icona «scaricato / da scaricare» ([Intercept]);
+ *   un'etichetta discreta «Scaricati» (visibile con la freccia) apre l'elenco di tutto quello che è scaricato.
  * - Indietro torna alle pagine precedenti; dalla home chiede se uscire.
- * - Tasto Menu (o Indietro tenuto premuto) = menu nascosto: Home, Video, Ricarica, Freccia, Esci.
+ * - Tasto Menu (o Indietro tenuto premuto) = menu nascosto: Home, Video, Scaricati, Ricarica, Freccia, Esci.
  */
 class MainActivity : Activity() {
     companion object {
         const val HOME = "https://www.jw.org/it/"
-        private const val HOST = "www.jw.org"
     }
 
     private lateinit var root: FrameLayout
@@ -62,6 +69,7 @@ class MainActivity : Activity() {
     private lateinit var cursor: CursorView
     private lateinit var menu: LinearLayout
     private lateinit var arrowItem: TextView
+    private lateinit var pill: TextView
     private val d by lazy { resources.displayMetrics.density }
 
     private var customView: View? = null
@@ -70,50 +78,64 @@ class MainActivity : Activity() {
     private var clickHeld = false
     private var clickDownTime = 0L
     private var longBack = false
-    private var exitDialog: AlertDialog? = null
+    private var exitDialog: Dialog? = null
+    private var lastRefreshMs = 0L
 
-    // Movimento continuo della freccia: una direzione per asse (-1, 0, +1), aggiornata a ogni fotogramma
+    // Movimento continuo della freccia: una direzione per asse (-1, 0, +1) e una velocità che segue con dolcezza
     private var dirX = 0
     private var dirY = 0
+    private var velX = 0f
+    private var velY = 0f
     private var moving = false
     private var moveStartMs = 0L
     private var lastFrameNs = 0L
     private var scrollRemX = 0f
-    private var scrollRemY = 0f
+
+    // Scorrimento a «dito virtuale»: un gesto di trascinamento continuo, gestito dal browser (fluido)
+    private var dragging = false
+    private var dragDownTime = 0L
+    private var dragX = 0f
+    private var dragY = 0f
+
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
-            if (dirX == 0 && dirY == 0) {
-                moving = false
-                return
-            }
             val dt = if (lastFrameNs == 0L) 0.016f else ((frameTimeNanos - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
             lastFrameNs = frameTimeNanos
             // Parte lenta (per puntare con precisione) e accelera con dolcezza fino alla velocità massima
             val held = (SystemClock.uptimeMillis() - moveStartMs) / 1000f
-            val speed = (220f + 800f * (held / 0.8f).coerceIn(0f, 1f)) * d // pixel al secondo
-            val dx = dirX * speed * dt
-            val dy = dirY * speed * dt
+            val maxSpeed = (220f + 800f * (held / 0.8f).coerceIn(0f, 1f)) * d // pixel al secondo
+            val k = (dt * 14f).coerceAtMost(1f)
+            velX += (dirX * maxSpeed - velX) * k
+            velY += (dirY * maxSpeed - velY) * k
+            if (dirX == 0 && dirY == 0 && abs(velX) < 6f * d && abs(velY) < 6f * d) {
+                velX = 0f
+                velY = 0f
+                moving = false
+                endDrag()
+                return
+            }
             val w = root.width
             val h = root.height
-            val m = 24f * d
-            // Contro il bordo dello schermo la freccia si ferma e scorre la pagina
-            if (dy != 0f && ((dy < 0 && cursor.cy <= m) || (dy > 0 && cursor.cy >= h - m))) {
-                scrollRemY += dy * 1.6f
-                val s = scrollRemY.toInt()
-                if (s != 0) {
-                    web.scrollBy(0, s)
-                    scrollRemY -= s
-                }
-            }
-            if (dx != 0f && ((dx < 0 && cursor.cx <= m) || (dx > 0 && cursor.cx >= w - m))) {
-                scrollRemX += dx * 1.6f
+            cursor.place(cursor.cx + velX * dt, cursor.cy + velY * dt, w, h)
+
+            // Vicino ai bordi, spingendo verso il bordo, la pagina scorre: più si è vicini, più va veloce
+            val zone = 72f * d
+            var scrollV = 0f
+            if (dirY > 0 && cursor.cy > h - zone) scrollV = ((cursor.cy - (h - zone)) / zone).coerceIn(0f, 1f) * 1500f * d
+            if (dirY < 0 && cursor.cy < zone) scrollV = -((zone - cursor.cy) / zone).coerceIn(0f, 1f) * 1500f * d
+            if (scrollV != 0f) dragScroll(scrollV * dt) else endDrag()
+            // Scorrimento laterale (raro): semplice
+            var scrollH = 0f
+            if (dirX > 0 && cursor.cx > w - zone) scrollH = ((cursor.cx - (w - zone)) / zone).coerceIn(0f, 1f) * 1200f * d
+            if (dirX < 0 && cursor.cx < zone) scrollH = -((zone - cursor.cx) / zone).coerceIn(0f, 1f) * 1200f * d
+            if (scrollH != 0f) {
+                scrollRemX += scrollH * dt
                 val s = scrollRemX.toInt()
                 if (s != 0) {
                     web.scrollBy(s, 0)
                     scrollRemX -= s
                 }
             }
-            cursor.place(cursor.cx + dx, cursor.cy + dy, w, h)
             cursor.wake()
             Choreographer.getInstance().postFrameCallback(this)
         }
@@ -135,6 +157,28 @@ class MainActivity : Activity() {
         fun openImage(url: String) {
             runOnUiThread { openImage(url) }
         }
+
+        @JavascriptInterface
+        fun toggleVideo(key: String) {
+            runOnUiThread { toggleVideoDownload(key) }
+        }
+
+        @JavascriptInterface
+        fun downloadFile(url: String, title: String) {
+            runOnUiThread { handleFile(url, title) }
+        }
+
+        /** Cosa è scaricato e cosa si sta scaricando (JSON), per le icone accanto ai video. */
+        @JavascriptInterface
+        fun state(): String {
+            val o = JSONObject()
+            o.put("videos", JSONArray(Offline.list(this@MainActivity).map { it.key }))
+            o.put("files", JSONArray(Offline.listDocs(this@MainActivity).map { it.url }))
+            val act = JSONObject()
+            Offline.activeVideos().forEach { (k, v) -> act.put(k, v) }
+            o.put("active", act)
+            return o.toString()
+        }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -155,7 +199,29 @@ class MainActivity : Activity() {
         }
         root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (6 * d).toInt(), Gravity.TOP))
 
+        // Etichetta «Scaricati»: piccola, discreta, compare insieme alla freccia
+        pill = TextView(this).apply {
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding((14 * d).toInt(), (7 * d).toInt(), (14 * d).toInt(), (7 * d).toInt())
+            background = GradientDrawable().apply {
+                setColor(0xD91E232B.toInt())
+                cornerRadius = 20 * d
+                setStroke((2 * d).toInt(), getColor(R.color.barra_blu))
+            }
+            alpha = 0f
+            visibility = View.GONE
+        }
+        root.addView(
+            pill,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.END).apply {
+                setMargins(0, 0, (22 * d).toInt(), (18 * d).toInt())
+            }
+        )
+
         cursor = CursorView(this)
+        cursor.onShow = { pillShow() }
+        cursor.onHide = { pillHide() }
         root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
 
         menu = buildMenu()
@@ -174,9 +240,19 @@ class MainActivity : Activity() {
         JwApi.prefetch()
         web.loadUrl(HOME)
         web.requestFocus()
+        updatePill()
+
+        // Se l'app si era chiusa per un errore, lo dice (così si capisce cosa è successo)
+        App.takeCrash(this)?.let { txt ->
+            root.postDelayed({
+                Panel.confirm(this, "L'app si era chiusa per un errore", txt.take(650), "Ok", "Chiudi") {}
+            }, 1200)
+        }
     }
 
     // ------------------------------------------------------------------ WebView
+
+    private fun isJwHost(host: String?): Boolean = host == "jw.org" || (host != null && host.endsWith(".jw.org"))
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun buildWebView(): WebView {
@@ -197,6 +273,9 @@ class MainActivity : Activity() {
             setSupportMultipleWindows(false)
             javaScriptCanOpenWindowsAutomatically = false
         }
+        // Accesso (Accedi) e cookie: la sessione resta anche dopo la chiusura dell'app
+        CookieManager.getInstance().setAcceptCookie(true)
+        CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
         w.addJavascriptInterface(Bridge(), "JwTv")
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -206,13 +285,12 @@ class MainActivity : Activity() {
                     openPlayer(it)
                     return true
                 }
-                // La pagina dei video o un suo elenco: lo fa l'app, veloce, al posto del sito
+                // La pagina principale dei video o una sua categoria: lo fa l'app, veloce, al posto del sito
                 Intercept.libraryKey(u.toString())?.let {
                     openLibrary(it)
                     return true
                 }
-                val host = u.host ?: return true
-                val ok = (u.scheme == "https" || u.scheme == "http") && (host == HOST || host == "jw.org")
+                val ok = (u.scheme == "https" || u.scheme == "http") && isJwHost(u.host)
                 if (!ok) {
                     Toast.makeText(this@MainActivity, "Collegamento esterno bloccato", Toast.LENGTH_SHORT).show()
                     return true
@@ -237,6 +315,7 @@ class MainActivity : Activity() {
 
             override fun onPageFinished(view: WebView, url: String?) {
                 view.evaluateJavascript(Intercept.SCRIPT, null)
+                persistCookies(url)
             }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
@@ -258,6 +337,9 @@ class MainActivity : Activity() {
                 customCallback = callback
                 stopMove()
                 cursor.hideNow()
+                pill.animate().cancel()
+                pill.alpha = 0f
+                pill.visibility = View.GONE
                 bar.visibility = View.INVISIBLE
                 root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
             }
@@ -266,6 +348,26 @@ class MainActivity : Activity() {
         }
         return w
     }
+
+    /** Rende persistenti i cookie del sito (30 giorni): così l'accesso resta anche dopo la chiusura dell'app. */
+    private fun persistCookies(url: String?) {
+        val u = url ?: return
+        if (!isJwHost(Uri.parse(u).host)) return
+        try {
+            val cm = CookieManager.getInstance()
+            val raw = cm.getCookie(u) ?: return
+            for (c in raw.split("; ")) {
+                val i = c.indexOf('=')
+                if (i <= 0) continue
+                cm.setCookie(u, "${c.substring(0, i)}=${c.substring(i + 1)}; Max-Age=2592000; Path=/; Secure")
+            }
+            cm.flush()
+        } catch (e: Exception) {
+            // non importante
+        }
+    }
+
+    // ------------------------------------------------------------------ apertura delle schermate native
 
     /** Apre il lettore nativo per il video [key]: parte subito; con Indietro si vede la pagina del video. */
     private fun openPlayer(key: String) {
@@ -299,6 +401,136 @@ class MainActivity : Activity() {
         customCallback?.onCustomViewHidden()
         customCallback = null
         web.requestFocus()
+        updatePill()
+    }
+
+    // ------------------------------------------------------------------ download dal sito
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    /** Fa ridisegnare le icone «scaricato» dentro la pagina. */
+    private fun refreshWeb() {
+        web.evaluateJavascript("window.__jwtvRefresh&&window.__jwtvRefresh()", null)
+    }
+
+    private fun afterChange() {
+        refreshWeb()
+        updatePill()
+    }
+
+    private fun throttledRefresh() {
+        val now = SystemClock.uptimeMillis()
+        if (now - lastRefreshMs > 700) {
+            lastRefreshMs = now
+            afterChange()
+        }
+    }
+
+    /** Icona accanto a un video: scarica, annulla o (dopo conferma) elimina. */
+    private fun toggleVideoDownload(key: String) {
+        when {
+            Offline.has(this, key) -> Panel.confirm(
+                this, "Eliminare il download?", "Il video scaricato verrà tolto dalla TV.", "Elimina", "Tieni"
+            ) {
+                Offline.delete(this, key)
+                toast("Download eliminato")
+                afterChange()
+            }
+            Offline.isActive(key) -> {
+                Offline.cancel(key)
+                toast("Download annullato")
+                afterChange()
+            }
+            else -> {
+                toast("Preparo il download...")
+                JwApi.fetchVideo(key) { info ->
+                    runOnUiThread {
+                        if (isFinishing || isDestroyed) return@runOnUiThread
+                        val q = info?.qualities?.firstOrNull { it.height in 1..720 } ?: info?.qualities?.lastOrNull()
+                        if (info == null || q == null) {
+                            toast("Non riesco a scaricare questo video. Controlla la rete.")
+                        } else {
+                            toast("Scarico a ${q.label}")
+                            Offline.download(this, key, info, q, { throttledRefresh() }, { ok, msg ->
+                                toast(if (ok) "Video scaricato: ora si vede anche offline" else (msg ?: "Download non riuscito"))
+                                afterChange()
+                            })
+                            afterChange()
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Pulsante di download del sito (MP3, PDF, EPUB...): scarica dentro l'app; se è già scaricato lo apre. */
+    private fun handleFile(url: String, title: String) {
+        val doc = Offline.docFor(this, url)
+        val id = Offline.docId(url)
+        when {
+            doc != null -> Viewer.open(this, doc)
+            Offline.isActive(id) -> {
+                Offline.cancel(id)
+                toast("Download annullato")
+            }
+            else -> {
+                toast("Scarico: ${title.ifBlank { "file" }}")
+                Offline.downloadDoc(this, url, title, { throttledRefresh() }, { ok, msg ->
+                    toast(if (ok) "Scaricato: ${title.ifBlank { "file" }}" else (msg ?: "Download non riuscito"))
+                    afterChange()
+                })
+                updatePill()
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------ etichetta «Scaricati»
+
+    private fun downloadsCount(): Int = Offline.list(this).size + Offline.listDocs(this).size
+
+    /** Aggiorna il testo dell'etichetta; resta sempre visibile mentre c'è un download in corso. */
+    private fun updatePill() {
+        if (customView != null) return
+        val active = Offline.activeVideos()
+        val n = downloadsCount()
+        when {
+            active.isNotEmpty() -> {
+                pill.text = "Scarico ${active.values.first()}%"
+                pill.visibility = View.VISIBLE
+                pill.animate().cancel()
+                pill.alpha = 0.92f
+            }
+            n > 0 -> {
+                pill.text = "Scaricati: $n"
+                pill.visibility = View.VISIBLE
+                if (cursor.alpha < 0.5f) {
+                    pill.animate().cancel()
+                    pill.alpha = 0f
+                }
+            }
+            else -> {
+                pill.animate().cancel()
+                pill.alpha = 0f
+                pill.visibility = View.GONE
+            }
+        }
+    }
+
+    private fun pillShow() {
+        if (pill.visibility == View.VISIBLE && customView == null) pill.animate().alpha(0.92f).setDuration(150).start()
+    }
+
+    private fun pillHide() {
+        if (Offline.activeVideos().isEmpty() && pill.visibility == View.VISIBLE) pill.animate().alpha(0f).setDuration(250).start()
+    }
+
+    private fun pillContains(x: Float, y: Float): Boolean {
+        if (pill.visibility != View.VISIBLE || pill.alpha < 0.3f) return false
+        val r = Rect()
+        pill.getGlobalVisibleRect(r)
+        val pad = (10 * d).toInt()
+        r.inset(-pad, -pad)
+        return r.contains(x.toInt(), y.toInt())
     }
 
     // ------------------------------------------------------------------ barra blu di caricamento
@@ -357,7 +589,7 @@ class MainActivity : Activity() {
         }
         l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
         l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(LibraryActivity.ROOT) })
-        l.addView(item("Video scaricati") { hideMenu(); openLibrary(LibraryActivity.OFFLINE) })
+        l.addView(item("Scaricati") { hideMenu(); openLibrary(LibraryActivity.OFFLINE) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
@@ -420,7 +652,7 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(e)
     }
 
-    /** Premuto = la freccia parte e continua a muoversi finché tieni premuto; rilasciato = si ferma. */
+    /** Premuto = la freccia parte e continua a muoversi finché tieni premuto; rilasciato = rallenta e si ferma. */
     private fun handleDirection(code: Int, e: KeyEvent) {
         if (e.action == KeyEvent.ACTION_DOWN) {
             if (e.repeatCount > 0) return // le ripetizioni del tasto non servono: il movimento è continuo
@@ -453,10 +685,52 @@ class MainActivity : Activity() {
     private fun stopMove() {
         dirX = 0
         dirY = 0
+        velX = 0f
+        velY = 0f
         moving = false
         scrollRemX = 0f
-        scrollRemY = 0f
         Choreographer.getInstance().removeFrameCallback(frameCallback)
+        endDrag()
+    }
+
+    // ------------------------------------------------------------------ scorrimento a dito virtuale
+
+    private fun sendDrag(action: Int, x: Float, y: Float) {
+        val ev = MotionEvent.obtain(dragDownTime, SystemClock.uptimeMillis(), action, x, y, 0)
+        ev.source = InputDevice.SOURCE_TOUCHSCREEN
+        web.dispatchTouchEvent(ev)
+        ev.recycle()
+    }
+
+    private fun beginDrag(movingUp: Boolean) {
+        dragging = true
+        dragDownTime = SystemClock.uptimeMillis()
+        dragX = root.width / 2f
+        dragY = root.height / 2f
+        sendDrag(MotionEvent.ACTION_DOWN, dragX, dragY)
+        // Subito un primo spostamento oltre la soglia del tocco, così non viene scambiato per un clic
+        dragY += (if (movingUp) -1 else 1) * 28f * d
+        sendDrag(MotionEvent.ACTION_MOVE, dragX, dragY)
+    }
+
+    /** Fa scorrere la pagina di [dy] pixel (positivo = verso il basso) con un dito che si muove al contrario. */
+    private fun dragScroll(dy: Float) {
+        val h = root.height
+        if (!dragging) beginDrag(dy > 0)
+        dragY -= dy
+        if (dragY < h * 0.12f || dragY > h * 0.88f) {
+            // Il dito è arrivato vicino al bordo: si solleva e si riparte dal centro
+            endDrag()
+            beginDrag(dy > 0)
+            return
+        }
+        sendDrag(MotionEvent.ACTION_MOVE, dragX, dragY)
+    }
+
+    private fun endDrag() {
+        if (!dragging) return
+        dragging = false
+        sendDrag(MotionEvent.ACTION_UP, dragX, dragY)
     }
 
     /** Il centro del telecomando = tocco sullo schermo dove sta la freccia (con la rotellina blu di conferma). */
@@ -464,8 +738,15 @@ class MainActivity : Activity() {
         when (action) {
             KeyEvent.ACTION_DOWN -> if (!clickHeld) {
                 clickHeld = true
-                clickDownTime = SystemClock.uptimeMillis()
                 cursor.wake()
+                // Sopra l'etichetta «Scaricati»: apre l'elenco invece di cliccare sulla pagina
+                if (pillContains(cursor.cx, cursor.cy)) {
+                    clickHeld = false
+                    openLibrary(LibraryActivity.OFFLINE)
+                    return
+                }
+                endDrag()
+                clickDownTime = SystemClock.uptimeMillis()
                 cursor.pressStart()
                 sendTouch(MotionEvent.ACTION_DOWN)
             }
@@ -537,21 +818,12 @@ class MainActivity : Activity() {
         web.postDelayed({ web.settings.cacheMode = WebSettings.LOAD_DEFAULT }, 6000)
     }
 
-    /** Dalla home, Indietro chiede se uscire dall'app. */
+    /** Dalla home, Indietro chiede se uscire dall'app (con un pannello in stile app). */
     private fun askExit() {
         if (exitDialog?.isShowing == true) return
         stopMove()
         cursor.hideNow()
-        val dlg = AlertDialog.Builder(this)
-            .setTitle("Uscire dall'app?")
-            .setMessage("Vuoi uscire da JW.ORG TV?")
-            .setPositiveButton("Sì") { _, _ -> finishAffinity() }
-            .setNegativeButton("No", null)
-            .create()
-        exitDialog = dlg
-        dlg.show()
-        // Il tasto «No» è quello selezionato: un Indietro di troppo non fa uscire
-        dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
+        exitDialog = Panel.confirm(this, "Uscire dall'app?", "Vuoi uscire da JW.ORG TV?", "Sì, esci", "Resta") { finishAffinity() }
     }
 
     // ------------------------------------------------------------------ schermo intero e ciclo di vita
@@ -571,12 +843,16 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        // Tornando da un video o da un elenco: le icone «scaricato» e l'etichetta si aggiornano
+        updatePill()
+        refreshWeb()
     }
 
     override fun onPause() {
         // Se si apre un altro schermo mentre un tasto è premuto, la freccia non deve restare in movimento
         stopMove()
         clickHeld = false
+        CookieManager.getInstance().flush()
         web.onPause()
         super.onPause()
     }

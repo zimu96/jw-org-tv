@@ -52,6 +52,10 @@ class PlayerActivity : Activity() {
     companion object {
         const val EXTRA_KEY = "key"
         const val EXTRA_FROM_PAGE = "fromPage"
+
+        /** Per riprodurre un file scaricato (MP3, MP4...): percorso del file e titolo. */
+        const val EXTRA_FILE = "file"
+        const val EXTRA_TITLE = "title"
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -87,6 +91,7 @@ class PlayerActivity : Activity() {
     private var barVisible = false
     private var menuOpen = false
     private var leaving = false
+    private var fileMode = false
 
     private val hideBarRun = Runnable { if (player?.isPlaying == true && !menuOpen) hideBar() }
     private val hideHintRun = Runnable { hint.visibility = View.GONE }
@@ -104,6 +109,12 @@ class PlayerActivity : Activity() {
         buildUi()
         setContentView(root)
         hideSystemBars()
+        // Un file scaricato (MP3, MP4...): si riproduce da solo, senza rete e senza pagina del video
+        val filePath = intent.getStringExtra(EXTRA_FILE)
+        if (filePath != null) {
+            startFile(java.io.File(filePath), intent.getStringExtra(EXTRA_TITLE) ?: "")
+            return
+        }
         key = intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
         fromPage = intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
 
@@ -274,6 +285,18 @@ class PlayerActivity : Activity() {
         h.post(tick)
     }
 
+    private fun startFile(f: java.io.File, name: String) {
+        fileMode = true
+        title = name.ifBlank { f.name }
+        playingLocal = true
+        // Per un file solo i comandi di base
+        for (b in listOf(btnQuality, btnSubs, btnDl, btnPage)) b.visibility = View.GONE
+        updateButtons()
+        play(Uri.fromFile(f), null, 0L)
+        h.post(tick)
+        showBar(true)
+    }
+
     private fun createPlayer(): ExoPlayer {
         // Poca memoria e poca CPU per la Chromecast HD: buffer corto, niente buffer all'indietro
         val load = DefaultLoadControl.Builder()
@@ -398,7 +421,7 @@ class PlayerActivity : Activity() {
             p >= 0 -> "Scarico $p%"
             else -> "Scarica"
         }
-        titleView.text = if (playingLocal) "$title   (offline)" else title
+        titleView.text = if (playingLocal && !fileMode) "$title   (offline)" else title
     }
 
     // ------------------------------------------------------------------ download
@@ -562,8 +585,8 @@ class PlayerActivity : Activity() {
     private fun leave(forcePage: Boolean = false) {
         if (leaving) return
         leaving = true
-        if (!fromPage || forcePage) {
-            if (!fromPage) startActivity(Intent(this, VideoPageActivity::class.java).putExtra(VideoPageActivity.EXTRA_KEY, key))
+        if (!fromPage && !fileMode) {
+            startActivity(Intent(this, VideoPageActivity::class.java).putExtra(VideoPageActivity.EXTRA_KEY, key))
         }
         finish()
     }

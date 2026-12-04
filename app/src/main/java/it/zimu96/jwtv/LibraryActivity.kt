@@ -38,6 +38,9 @@ class LibraryActivity : Activity() {
     private sealed class Item(val title: String, val image: String?) {
         class Cat(val key: String, title: String, image: String?) : Item(title, image)
         class Vid(val lank: String, title: String, image: String?, val seconds: Int) : Item(title, image)
+
+        /** Un file scaricato dal sito (MP3, PDF, EPUB...). */
+        class Doc(val doc: Offline.Doc, title: String) : Item(title, null)
     }
 
     private val d by lazy { resources.displayMetrics.density }
@@ -120,18 +123,40 @@ class LibraryActivity : Activity() {
         if (key == OFFLINE) showOffline() else rv.adapter?.notifyDataSetChanged()
     }
 
+    /** Tutto quello che è scaricato (video e file), dal più recente, con lo spazio occupato. Pressione lunga = elimina. */
     private fun showOffline() {
-        val list = Offline.list(this).map { Item.Vid(it.key, it.title, it.image, it.seconds) }
+        val videos = Offline.list(this)
+        val docs = Offline.listDocs(this)
+        val merged = ArrayList<Pair<Long, Item>>()
+        videos.forEach { merged.add(it.file.lastModified() to Item.Vid(it.key, it.title, it.image, it.seconds)) }
+        docs.forEach { merged.add(it.file.lastModified() to Item.Doc(it, it.title)) }
+        val list = merged.sortedByDescending { it.first }.map { it.second }
+        val had = items.size
         items = list
+        val mb = Offline.sizeBytes(this) / (1024 * 1024)
+        titleView.text = if (list.isEmpty()) "Scaricati" else "Scaricati  ·  ${list.size}  ·  ${if (mb >= 1024) "%.1f GB".format(mb / 1024f) else "$mb MB"}"
         message.visibility = if (list.isEmpty()) View.VISIBLE else View.GONE
-        if (list.isEmpty()) message.text = "Nessun video scaricato.\nNel lettore o nella pagina del video c'è il tasto «Scarica»."
+        if (list.isEmpty()) message.text = "Niente di scaricato.\nNel lettore, nella pagina del video e accanto ai video del sito c'è il tasto di download."
         rv.adapter?.notifyDataSetChanged()
-        if (list.isNotEmpty()) rv.post { rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+        if (list.isNotEmpty() && had == 0) rv.post { rv.findViewHolderForAdapterPosition(0)?.itemView?.requestFocus() }
+    }
+
+    /** Pressione lunga su un elemento scaricato: chiede se eliminarlo. */
+    private fun askDelete(item: Item) {
+        val name = item.title
+        Panel.confirm(this, "Eliminare il download?", "«$name» verrà tolto dalla TV.", "Elimina", "Tieni") {
+            when (item) {
+                is Item.Vid -> Offline.delete(this, item.lank)
+                is Item.Doc -> Offline.deleteDoc(this, item.doc.id)
+                else -> {}
+            }
+            showOffline()
+        }
     }
 
     private fun show(cat: JwApi.Category?) {
         loading.visibility = View.GONE
-        val hasOffline = Offline.list(this).isNotEmpty()
+        val hasOffline = Offline.list(this).isNotEmpty() || Offline.listDocs(this).isNotEmpty()
         if (cat == null) {
             if (key == ROOT && hasOffline) {
                 // Senza rete si possono comunque guardare i video scaricati
@@ -168,6 +193,7 @@ class LibraryActivity : Activity() {
 
     private fun open(item: Item) {
         when (item) {
+            is Item.Doc -> Viewer.open(this, item.doc)
             is Item.Cat -> startActivity(Intent(this, LibraryActivity::class.java).putExtra(EXTRA_KEY, item.key))
             // Parte subito il video; premendo Indietro si vede la pagina del video con i correlati
             is Item.Vid -> startActivity(
@@ -196,9 +222,27 @@ class LibraryActivity : Activity() {
                     val dur = if (item.seconds > 0) Card.duration(item.seconds) else "Video"
                     if (Offline.has(this@LibraryActivity, item.lank)) "Scaricato  ·  $dur" else dur
                 }
+                is Item.Doc -> {
+                    val kb = item.doc.file.length() / 1024
+                    item.doc.ext.uppercase() + "  ·  " + (if (kb >= 1024) "%.1f MB".format(kb / 1024f) else "$kb KB")
+                }
             }
-            ImageLoader.load(item.image, h.card.img, cellW)
+            if (item is Item.Doc) {
+                // I file non hanno miniatura: un riquadro con il tipo
+                h.card.img.setImageDrawable(null)
+                h.card.img.tag = null
+            } else {
+                ImageLoader.load(item.image, h.card.img, cellW)
+            }
             h.card.root.setOnClickListener { open(item) }
+            // Nell'elenco degli scaricati la pressione lunga chiede se eliminare
+            if (key == OFFLINE) {
+                h.card.root.isLongClickable = true
+                h.card.root.setOnLongClickListener { askDelete(item); true }
+            } else {
+                h.card.root.isLongClickable = false
+                h.card.root.setOnLongClickListener(null)
+            }
         }
     }
 

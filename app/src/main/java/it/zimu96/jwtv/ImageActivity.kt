@@ -150,9 +150,9 @@ class ImageActivity : Activity() {
         }
         Thread {
             val bmp = try {
-                ImageLoader.fetchBitmap(url, 2400)
-            } catch (e: Exception) {
-                null
+                ImageLoader.fetchBitmap(url, 2048)
+            } catch (e: Throwable) {
+                null // qualsiasi problema (rete, memoria, file che non è un'immagine): niente chiusura dell'app
             }
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread

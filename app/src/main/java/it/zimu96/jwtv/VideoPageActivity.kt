@@ -16,18 +16,20 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.recyclerview.widget.GridLayoutManager
+import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 
 /**
- * La pagina di un video, come quella del sito: miniatura, titolo, durata, descrizione e sotto i video correlati.
- * Si apre da Indietro dopo aver guardato un video (il video parte subito, la pagina è già pronta) e dalla scheda
- * di un video correlato. Da qui si può riprodurre, scaricare per vederlo offline o eliminare il download.
+ * La pagina di un video, fatta come quella del sito: in alto la miniatura con il triangolo di play, la lingua,
+ * il titolo, «Durata», i pulsanti (Scarica / Elimina), il codice del file in piccolo; sotto la categoria con i
+ * video correlati in una fila e «Vedi tutto». Si apre con Indietro dopo aver guardato un video (che parte subito:
+ * la pagina è già pronta) e dalla scheda di un video correlato.
  */
 class VideoPageActivity : Activity() {
     companion object {
@@ -35,21 +37,22 @@ class VideoPageActivity : Activity() {
     }
 
     private val d by lazy { resources.displayMetrics.density }
-    private lateinit var rv: RecyclerView
     private lateinit var loading: ProgressBar
-    private lateinit var header: LinearLayout
+    private lateinit var thumb: ImageView
     private lateinit var titleView: TextView
     private lateinit var metaView: TextView
+    private lateinit var fileView: TextView
     private lateinit var descView: TextView
-    private lateinit var relatedTitle: TextView
-    private lateinit var thumb: ImageView
     private lateinit var btnPlay: TextView
     private lateinit var btnDl: TextView
+    private lateinit var relatedTitle: TextView
+    private lateinit var relatedRv: RecyclerView
+    private lateinit var seeAll: TextView
     private var key = ""
     private var info: JwApi.VideoInfo? = null
+    private var category: String? = null
     private var related: List<JwApi.Media> = emptyList()
-    private var cols = 4
-    private var cellW = 0
+    private var cardW = 0
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -59,26 +62,106 @@ class VideoPageActivity : Activity() {
 
         val screenW = resources.displayMetrics.widthPixels
         val pad = (40 * d).toInt()
-        cols = if (screenW / d >= 1100f) 4 else 3
-        cellW = (screenW - pad * 2) / cols
+        cardW = (screenW * 0.235f).toInt()
 
-        val root = FrameLayout(this).apply { setBackgroundColor(0xFF10151C.toInt()) }
-        buildHeader(screenW, pad)
+        val root = FrameLayout(this).apply { setBackgroundColor(0xFF121212.toInt()) }
+        val scroll = ScrollView(this).apply { isFillViewport = true; isVerticalScrollBarEnabled = false }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, (30 * d).toInt(), pad, (40 * d).toInt())
+        }
 
-        rv = RecyclerView(this).apply {
-            layoutManager = GridLayoutManager(this@VideoPageActivity, cols).apply {
-                spanSizeLookup = object : GridLayoutManager.SpanSizeLookup() {
-                    override fun getSpanSize(position: Int) = if (position == 0) cols else 1
-                }
-            }
+        // Parte alta: miniatura con il triangolo di play, a destra i dati
+        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        val imgW = ((screenW - pad * 2) * 0.44f).toInt()
+        val thumbBox = FrameLayout(this)
+        thumb = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setBackgroundColor(0xFF2A3342.toInt())
+        }
+        thumbBox.addView(thumb, FrameLayout.LayoutParams(-1, -1))
+        val playIcon = TextView(this).apply {
+            text = "▶"
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            background = GradientDrawable().apply { setColor(0xAA000000.toInt()); cornerRadius = 8 * d }
+        }
+        thumbBox.addView(playIcon, FrameLayout.LayoutParams((56 * d).toInt(), (56 * d).toInt(), Gravity.BOTTOM or Gravity.START).apply {
+            setMargins((10 * d).toInt(), 0, 0, (10 * d).toInt())
+        })
+        top.addView(thumbBox, LinearLayout.LayoutParams(imgW, imgW * 9 / 16))
+
+        val right = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding((30 * d).toInt(), 0, 0, 0)
+        }
+        right.addView(TextView(this).apply {
+            text = "Italiano"
+            textSize = 16f
+            setTextColor(0xFFB6BEC9.toInt())
+        })
+        titleView = TextView(this).apply {
+            textSize = 30f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            maxLines = 3
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, (8 * d).toInt(), 0, 0)
+        }
+        right.addView(titleView)
+        metaView = TextView(this).apply { textSize = 18f; setTextColor(0xFFB6BEC9.toInt()); setPadding(0, (8 * d).toInt(), 0, 0) }
+        right.addView(metaView)
+        descView = TextView(this).apply {
+            textSize = 17f
+            setTextColor(0xFFD5DAE2.toInt())
+            maxLines = 4
+            ellipsize = TextUtils.TruncateAt.END
+            setPadding(0, (10 * d).toInt(), 0, 0)
+        }
+        right.addView(descView)
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        btnPlay = button("Riproduci") {
+            startActivity(
+                Intent(this, PlayerActivity::class.java)
+                    .putExtra(PlayerActivity.EXTRA_KEY, key)
+                    .putExtra(PlayerActivity.EXTRA_FROM_PAGE, true)
+            )
+        }
+        btnDl = button("Scarica") { onDownloadClick() }
+        buttons.addView(btnPlay, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (12 * d).toInt() })
+        buttons.addView(btnDl)
+        right.addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (16 * d).toInt() })
+        fileView = TextView(this).apply { textSize = 14f; setTextColor(0xFF7F8896.toInt()); setPadding(0, (10 * d).toInt(), 0, 0) }
+        right.addView(fileView)
+        top.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
+        col.addView(top)
+
+        // Sezione della categoria: titolo, fila di video correlati, «Vedi tutto»
+        relatedTitle = TextView(this).apply {
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            setPadding(0, (34 * d).toInt(), 0, (8 * d).toInt())
+        }
+        col.addView(relatedTitle)
+        relatedRv = RecyclerView(this).apply {
+            layoutManager = LinearLayoutManager(this@VideoPageActivity, LinearLayoutManager.HORIZONTAL, false)
             clipToPadding = false
-            setPadding(pad, 0, pad, (40 * d).toInt())
             descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
             itemAnimator = null
             adapter = Adapter()
+            visibility = View.GONE
         }
-        root.addView(rv, FrameLayout.LayoutParams(-1, -1))
+        col.addView(relatedRv, LinearLayout.LayoutParams(-1, -2))
+        seeAll = button("Vedi tutto") {
+            category?.let { startActivity(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.EXTRA_KEY, it)) }
+        }
+        seeAll.visibility = View.GONE
+        col.addView(seeAll, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (14 * d).toInt() })
 
+        scroll.addView(col, FrameLayout.LayoutParams(-1, -2))
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         loading = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             isIndeterminate = true
             indeterminateTintList = ColorStateList.valueOf(getColor(R.color.barra_blu))
@@ -88,21 +171,26 @@ class VideoPageActivity : Activity() {
         hideSystemBars()
 
         // Se il video è scaricato la pagina c'è anche senza rete
-        Offline.get(this, key)?.let { fill(it.title, it.description, it.seconds, it.image, it.category) }
+        Offline.get(this, key)?.let { fill(it.title, it.description, it.seconds, it.image, null) }
         JwApi.fetchVideo(key) { result ->
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
                 loading.visibility = View.GONE
                 if (result != null) {
                     info = result
-                    fill(result.title, result.description, result.seconds, result.image, result.category)
+                    category = result.category
+                    fill(result.title, result.description, result.seconds, result.image, result.qualities.firstOrNull()?.url)
                     result.category?.let { cat ->
                         JwApi.fetchCategory(cat) { c ->
                             runOnUiThread {
                                 if (!isFinishing && !isDestroyed && c != null) {
                                     related = c.media.filter { it.lank != key }
-                                    relatedTitle.text = if (related.isEmpty()) "" else "Video correlati"
-                                    rv.adapter?.notifyDataSetChanged()
+                                    if (related.isNotEmpty()) {
+                                        relatedTitle.text = c.name
+                                        relatedRv.visibility = View.VISIBLE
+                                        seeAll.visibility = View.VISIBLE
+                                        relatedRv.adapter?.notifyDataSetChanged()
+                                    }
                                 }
                             }
                         }
@@ -120,82 +208,25 @@ class VideoPageActivity : Activity() {
         this.text = text
         textSize = 20f
         setTextColor(Color.WHITE)
-        setPadding((28 * d).toInt(), (14 * d).toInt(), (28 * d).toInt(), (14 * d).toInt())
+        setPadding((26 * d).toInt(), (13 * d).toInt(), (26 * d).toInt(), (13 * d).toInt())
         isFocusable = true
         isClickable = true
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
-                setColor(getColor(R.color.barra_blu)); cornerRadius = 12 * d
+                setColor(getColor(R.color.barra_blu)); cornerRadius = 8 * d
             })
-            addState(intArrayOf(), GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = 12 * d })
+            addState(intArrayOf(), GradientDrawable().apply { setColor(0xFF4A6DA7.toInt()); cornerRadius = 8 * d; alpha = 190 })
         }
         setOnClickListener { onClick() }
     }
 
-    private fun buildHeader(screenW: Int, pad: Int) {
-        header = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(0, (28 * d).toInt(), 0, (10 * d).toInt())
-        }
-        val top = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        val imgW = ((screenW - pad * 2) * 0.42f).toInt()
-        thumb = ImageView(this).apply {
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            setBackgroundColor(0xFF2A3342.toInt())
-        }
-        top.addView(thumb, LinearLayout.LayoutParams(imgW, imgW * 9 / 16))
-
-        val right = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding((28 * d).toInt(), 0, 0, 0)
-        }
-        titleView = TextView(this).apply {
-            textSize = 28f
-            setTextColor(Color.WHITE)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            maxLines = 3
-            ellipsize = TextUtils.TruncateAt.END
-        }
-        metaView = TextView(this).apply { textSize = 17f; setTextColor(0xFF9FB9E4.toInt()); setPadding(0, (6 * d).toInt(), 0, 0) }
-        descView = TextView(this).apply {
-            textSize = 18f
-            setTextColor(0xFFD5DAE2.toInt())
-            maxLines = 6
-            ellipsize = TextUtils.TruncateAt.END
-            setPadding(0, (10 * d).toInt(), 0, 0)
-        }
-        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        btnPlay = button("Riproduci") {
-            startActivity(
-                Intent(this, PlayerActivity::class.java)
-                    .putExtra(PlayerActivity.EXTRA_KEY, key)
-                    .putExtra(PlayerActivity.EXTRA_FROM_PAGE, true)
-            )
-        }
-        btnDl = button("Scarica") { onDownloadClick() }
-        buttons.addView(btnPlay, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (14 * d).toInt() })
-        buttons.addView(btnDl)
-        right.addView(titleView)
-        right.addView(metaView)
-        right.addView(descView)
-        right.addView(buttons, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (16 * d).toInt() })
-        top.addView(right, LinearLayout.LayoutParams(0, -2, 1f))
-        header.addView(top)
-
-        relatedTitle = TextView(this).apply {
-            textSize = 24f
-            setTextColor(Color.WHITE)
-            typeface = android.graphics.Typeface.DEFAULT_BOLD
-            setPadding(0, (26 * d).toInt(), 0, (6 * d).toInt())
-        }
-        header.addView(relatedTitle)
-    }
-
-    private fun fill(title: String, desc: String?, seconds: Int, image: String?, category: String?) {
+    private fun fill(title: String, desc: String?, seconds: Int, image: String?, fileUrl: String?) {
         titleView.text = title
         descView.text = desc ?: ""
-        val dur = if (seconds > 0) Card.duration(seconds) else ""
-        metaView.text = listOf(dur, if (Offline.has(this, key)) "Scaricato" else "").filter { it.isNotEmpty() }.joinToString("  ·  ")
+        val dur = if (seconds > 0) "Durata: " + Card.duration(seconds) else ""
+        metaView.text = listOf(dur, if (Offline.has(this, key)) "Scaricato" else "").filter { it.isNotEmpty() }.joinToString("   ·   ")
+        // Il codice del file, in piccolo, come sul sito (es. jwbvod26-51_I_01.mp4)
+        fileView.text = fileUrl?.substringBefore('?')?.substringAfterLast('/')?.replace(Regex("_r[0-9]+P"), "") ?: ""
         ImageLoader.load(image, thumb, resources.displayMetrics.widthPixels / 2)
         btnPlay.post { btnPlay.requestFocus() }
     }
@@ -215,16 +246,18 @@ class VideoPageActivity : Activity() {
         if (isFinishing || isDestroyed) return
         Toast.makeText(this, if (ok) "Video scaricato" else (msg ?: "Download non riuscito"), Toast.LENGTH_LONG).show()
         refreshDownload()
-        info?.let { fill(it.title, it.description, it.seconds, it.image, it.category) }
+        info?.let { fill(it.title, it.description, it.seconds, it.image, it.qualities.firstOrNull()?.url) }
     }
 
     private fun onDownloadClick() {
         when {
-            Offline.has(this, key) -> {
+            Offline.has(this, key) -> Panel.confirm(
+                this, "Eliminare il download?", "Il video scaricato verrà tolto dalla TV.", "Elimina", "Tieni"
+            ) {
                 Offline.delete(this, key)
                 Toast.makeText(this, "Download eliminato", Toast.LENGTH_SHORT).show()
                 refreshDownload()
-                info?.let { fill(it.title, it.description, it.seconds, it.image, it.category) } ?: finish()
+                info?.let { fill(it.title, it.description, it.seconds, it.image, it.qualities.firstOrNull()?.url) } ?: finish()
             }
             Offline.isActive(key) -> {
                 Offline.cancel(key)
@@ -246,32 +279,26 @@ class VideoPageActivity : Activity() {
 
     // ------------------------------------------------------------------ correlati
 
-    private inner class Holder(val v: View, val card: Card?) : RecyclerView.ViewHolder(v)
+    private inner class Holder(val card: Card) : RecyclerView.ViewHolder(card.root)
 
     private inner class Adapter : RecyclerView.Adapter<Holder>() {
-        override fun getItemCount() = 1 + related.size
-
-        override fun getItemViewType(position: Int) = if (position == 0) 0 else 1
+        override fun getItemCount() = related.size
 
         override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): Holder {
-            if (viewType == 0) {
-                // L'intestazione sta dentro l'elenco, così scorre insieme ai correlati
-                (header.parent as? ViewGroup)?.removeView(header)
-                header.layoutParams = RecyclerView.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-                return Holder(header, null)
+            val c = Card(this@VideoPageActivity, d, cardW)
+            c.root.layoutParams = RecyclerView.LayoutParams(cardW, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                setMargins((7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt(), (7 * d).toInt())
             }
-            val c = Card(this@VideoPageActivity, d, cellW)
-            return Holder(c.root, c)
+            return Holder(c)
         }
 
         override fun onBindViewHolder(h: Holder, position: Int) {
-            val card = h.card ?: return
-            val m = related[position - 1]
-            card.title.text = m.title
+            val m = related[position]
+            h.card.title.text = m.title
             val dur = if (m.seconds > 0) Card.duration(m.seconds) else "Video"
-            card.sub.text = if (Offline.has(this@VideoPageActivity, m.lank)) "Scaricato  ·  $dur" else dur
-            ImageLoader.load(m.image, card.img, cellW)
-            card.root.setOnClickListener {
+            h.card.sub.text = if (Offline.has(this@VideoPageActivity, m.lank)) "Scaricato  ·  $dur" else dur
+            ImageLoader.load(m.image, h.card.img, cardW)
+            h.card.root.setOnClickListener {
                 // Come dalla lista: parte subito il video, Indietro porta alla sua pagina
                 startActivity(
                     Intent(this@VideoPageActivity, PlayerActivity::class.java)
@@ -285,6 +312,7 @@ class VideoPageActivity : Activity() {
     override fun onResume() {
         super.onResume()
         refreshDownload()
+        relatedRv.adapter?.notifyDataSetChanged()
     }
 
     // ------------------------------------------------------------------ schermo intero
