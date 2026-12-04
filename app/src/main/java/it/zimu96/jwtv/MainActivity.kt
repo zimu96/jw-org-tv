@@ -89,54 +89,60 @@ class MainActivity : Activity() {
     private var moving = false
     private var moveStartMs = 0L
     private var lastFrameNs = 0L
-    private var scrollRemX = 0f
 
-    // Scorrimento a «dito virtuale»: un gesto di trascinamento continuo, gestito dal browser (fluido)
-    private var dragging = false
-    private var dragDownTime = 0L
-    private var dragX = 0f
-    private var dragY = 0f
+    // Scorrimento della pagina vicino ai bordi: velocità che sale e scende con dolcezza (pixel al secondo)
+    private var scrollVelX = 0f
+    private var scrollVelY = 0f
+    private var scrollRemX = 0f
+    private var scrollRemY = 0f
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             val dt = if (lastFrameNs == 0L) 0.016f else ((frameTimeNanos - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
             lastFrameNs = frameTimeNanos
-            // Parte lenta (per puntare con precisione) e accelera con dolcezza fino alla velocità massima
+            // Parte lenta (per puntare con precisione) e accelera con dolcezza fino a una velocità massima contenuta
             val held = (SystemClock.uptimeMillis() - moveStartMs) / 1000f
-            val maxSpeed = (220f + 800f * (held / 0.8f).coerceIn(0f, 1f)) * d // pixel al secondo
+            val maxSpeed = (150f + 480f * (held / 1.0f).coerceIn(0f, 1f)) * d // pixel al secondo
             val k = (dt * 14f).coerceAtMost(1f)
             velX += (dirX * maxSpeed - velX) * k
             velY += (dirY * maxSpeed - velY) * k
-            if (dirX == 0 && dirY == 0 && abs(velX) < 6f * d && abs(velY) < 6f * d) {
-                velX = 0f
-                velY = 0f
-                moving = false
-                endDrag()
-                return
-            }
+
             val w = root.width
             val h = root.height
             cursor.place(cursor.cx + velX * dt, cursor.cy + velY * dt, w, h)
 
-            // Vicino ai bordi, spingendo verso il bordo, la pagina scorre: più si è vicini, più va veloce
-            val zone = 72f * d
-            var scrollV = 0f
-            if (dirY > 0 && cursor.cy > h - zone) scrollV = ((cursor.cy - (h - zone)) / zone).coerceIn(0f, 1f) * 1500f * d
-            if (dirY < 0 && cursor.cy < zone) scrollV = -((zone - cursor.cy) / zone).coerceIn(0f, 1f) * 1500f * d
-            if (scrollV != 0f) dragScroll(scrollV * dt) else endDrag()
-            // Scorrimento laterale (raro): semplice
-            var scrollH = 0f
-            if (dirX > 0 && cursor.cx > w - zone) scrollH = ((cursor.cx - (w - zone)) / zone).coerceIn(0f, 1f) * 1200f * d
-            if (dirX < 0 && cursor.cx < zone) scrollH = -((zone - cursor.cx) / zone).coerceIn(0f, 1f) * 1200f * d
-            if (scrollH != 0f) {
-                scrollRemX += scrollH * dt
-                val s = scrollRemX.toInt()
-                if (s != 0) {
-                    web.scrollBy(s, 0)
-                    scrollRemX -= s
-                }
+            // Vicino ai bordi, spingendo verso il bordo, la pagina scorre: lenta, e un po' più veloce verso il bordo
+            val zone = 56f * d
+            var targetY = 0f
+            if (dirY > 0 && cursor.cy > h - zone) targetY = ((cursor.cy - (h - zone)) / zone).coerceIn(0f, 1f) * 520f * d
+            if (dirY < 0 && cursor.cy < zone) targetY = -((zone - cursor.cy) / zone).coerceIn(0f, 1f) * 520f * d
+            var targetX = 0f
+            if (dirX > 0 && cursor.cx > w - zone) targetX = ((cursor.cx - (w - zone)) / zone).coerceIn(0f, 1f) * 420f * d
+            if (dirX < 0 && cursor.cx < zone) targetX = -((zone - cursor.cx) / zone).coerceIn(0f, 1f) * 420f * d
+            val ks = (dt * 9f).coerceAtMost(1f)
+            scrollVelY += (targetY - scrollVelY) * ks
+            scrollVelX += (targetX - scrollVelX) * ks
+            scrollRemY += scrollVelY * dt
+            scrollRemX += scrollVelX * dt
+            val sy = scrollRemY.toInt()
+            val sx = scrollRemX.toInt()
+            if (sy != 0 || sx != 0) {
+                web.scrollBy(sx, sy)
+                scrollRemY -= sy
+                scrollRemX -= sx
             }
+
             cursor.wake()
+            val still = dirX == 0 && dirY == 0 && abs(velX) < 6f * d && abs(velY) < 6f * d &&
+                abs(scrollVelX) < 8f && abs(scrollVelY) < 8f
+            if (still) {
+                velX = 0f
+                velY = 0f
+                scrollVelX = 0f
+                scrollVelY = 0f
+                moving = false
+                return
+            }
             Choreographer.getInstance().postFrameCallback(this)
         }
     }
@@ -155,7 +161,7 @@ class MainActivity : Activity() {
 
         @JavascriptInterface
         fun openImage(url: String) {
-            runOnUiThread { openImage(url) }
+            runOnUiThread { showImage(url) }
         }
 
         @JavascriptInterface
@@ -388,7 +394,7 @@ class MainActivity : Activity() {
     }
 
     /** Apre un'immagine del sito in un visualizzatore ingrandibile. */
-    private fun openImage(url: String) {
+    private fun showImage(url: String) {
         stopMove()
         cursor.hideNow()
         startActivity(Intent(this, ImageActivity::class.java).putExtra(ImageActivity.EXTRA_URL, url))
@@ -648,6 +654,15 @@ class MainActivity : Activity() {
                 clickCursor(e.action)
                 return true
             }
+            // Se il telecomando ha i tasti pagina o canale: scorrono la pagina di un tratto
+            KeyEvent.KEYCODE_PAGE_DOWN, KeyEvent.KEYCODE_CHANNEL_DOWN -> {
+                if (e.action == KeyEvent.ACTION_DOWN) web.scrollBy(0, (root.height * 0.75f).toInt())
+                return true
+            }
+            KeyEvent.KEYCODE_PAGE_UP, KeyEvent.KEYCODE_CHANNEL_UP -> {
+                if (e.action == KeyEvent.ACTION_DOWN) web.scrollBy(0, -(root.height * 0.75f).toInt())
+                return true
+            }
         }
         return super.dispatchKeyEvent(e)
     }
@@ -688,49 +703,11 @@ class MainActivity : Activity() {
         velX = 0f
         velY = 0f
         moving = false
+        scrollVelX = 0f
+        scrollVelY = 0f
         scrollRemX = 0f
+        scrollRemY = 0f
         Choreographer.getInstance().removeFrameCallback(frameCallback)
-        endDrag()
-    }
-
-    // ------------------------------------------------------------------ scorrimento a dito virtuale
-
-    private fun sendDrag(action: Int, x: Float, y: Float) {
-        val ev = MotionEvent.obtain(dragDownTime, SystemClock.uptimeMillis(), action, x, y, 0)
-        ev.source = InputDevice.SOURCE_TOUCHSCREEN
-        web.dispatchTouchEvent(ev)
-        ev.recycle()
-    }
-
-    private fun beginDrag(movingUp: Boolean) {
-        dragging = true
-        dragDownTime = SystemClock.uptimeMillis()
-        dragX = root.width / 2f
-        dragY = root.height / 2f
-        sendDrag(MotionEvent.ACTION_DOWN, dragX, dragY)
-        // Subito un primo spostamento oltre la soglia del tocco, così non viene scambiato per un clic
-        dragY += (if (movingUp) -1 else 1) * 28f * d
-        sendDrag(MotionEvent.ACTION_MOVE, dragX, dragY)
-    }
-
-    /** Fa scorrere la pagina di [dy] pixel (positivo = verso il basso) con un dito che si muove al contrario. */
-    private fun dragScroll(dy: Float) {
-        val h = root.height
-        if (!dragging) beginDrag(dy > 0)
-        dragY -= dy
-        if (dragY < h * 0.12f || dragY > h * 0.88f) {
-            // Il dito è arrivato vicino al bordo: si solleva e si riparte dal centro
-            endDrag()
-            beginDrag(dy > 0)
-            return
-        }
-        sendDrag(MotionEvent.ACTION_MOVE, dragX, dragY)
-    }
-
-    private fun endDrag() {
-        if (!dragging) return
-        dragging = false
-        sendDrag(MotionEvent.ACTION_UP, dragX, dragY)
     }
 
     /** Il centro del telecomando = tocco sullo schermo dove sta la freccia (con la rotellina blu di conferma). */
@@ -745,7 +722,6 @@ class MainActivity : Activity() {
                     openLibrary(LibraryActivity.OFFLINE)
                     return
                 }
-                endDrag()
                 clickDownTime = SystemClock.uptimeMillis()
                 cursor.pressStart()
                 sendTouch(MotionEvent.ACTION_DOWN)

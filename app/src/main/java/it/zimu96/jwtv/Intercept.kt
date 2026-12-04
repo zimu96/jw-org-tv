@@ -115,6 +115,14 @@ object Intercept {
     }
     return img.currentSrc || img.src || '';
   }
+  // L'immagine è cliccabile sul sito? (il cursore diventa una manina, o ha un attributo di zoom)
+  function clickable(el) {
+    for (var k = 0; k < 6 && el && el.nodeType === 1; k++, el = el.parentNode) {
+      try { if (window.getComputedStyle(el).cursor === 'pointer') return true; } catch (e) {}
+      if (el.getAttribute && el.getAttribute('data-zoom')) return true;
+    }
+    return false;
+  }
   function image(t) {
     if (!t || t.tagName !== 'IMG') return false;
     var r = t.getBoundingClientRect();
@@ -127,6 +135,8 @@ object Intercept {
         u = a.href;
       }
     }
+    // Le immagini che sul sito non si aprono (per esempio quella grande in cima a una pubblicazione) restano come sono
+    if (!u && !clickable(t)) return false;
     if (!u) u = bestImg(t);
     if (!u || !once('i' + u)) return false;
     try { JwTv.openImage(u); } catch (e) { return false; }
