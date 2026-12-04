@@ -36,6 +36,23 @@ object Updater {
 
     private val ui = Handler(Looper.getMainLooper())
 
+    /** Versione che l'utente ha già accettato di installare, in attesa del permesso di Android («app sconosciute»). */
+    @Volatile private var pending: Info? = null
+
+    /**
+     * Si chiama quando l'app torna davanti (dopo le impostazioni): se l'utente ha dato il permesso, l'aggiornamento
+     * che aveva già accettato parte subito, senza richiederlo. Senza permesso, al prossimo avvio si richiede.
+     */
+    fun resume(act: Activity) {
+        val info = pending ?: return
+        pending = null
+        if (act.packageManager.canRequestPackageInstalls()) {
+            download(act, info)
+        } else {
+            act.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("last", 0L).apply()
+        }
+    }
+
     /** "v1.0.21" o "1.0.21" -> [1, 0, 21]. */
     private fun parts(v: String) = v.trim().removePrefix("v").split('.').map { p -> p.takeWhile { it.isDigit() }.toIntOrNull() ?: 0 }
 
@@ -116,6 +133,9 @@ object Updater {
                     "Per aggiornare, la TV deve permettere a JW.ORG TV di installare app. Nella schermata che si apre attiva «Consenti da questa fonte», poi torna indietro.",
                     "Apri impostazioni", "Annulla"
                 ) {
+                    pending = info
+                    // Se la TV chiude l'app mentre si è nelle impostazioni, alla riapertura l'avviso torna subito
+                    act.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putLong("last", 0L).apply()
                     try {
                         act.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${act.packageName}")))
                     } catch (e: Exception) {

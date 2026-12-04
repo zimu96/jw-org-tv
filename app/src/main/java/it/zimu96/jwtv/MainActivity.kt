@@ -892,6 +892,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         web.onResume()
+        Updater.resume(this)
         // Tornando da un video o da un elenco: le icone «scaricato» e l'etichetta si aggiornano
         updatePill()
         refreshWeb()
