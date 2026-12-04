@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Viola dell'icona di JW-LibriX -->
+    <color name="ic_launcher_background">#64398B</color>
+    <!-- Blu della barra di caricamento -->
+    <color name="barra_blu">#3F7FE0</color>
+</resources>
