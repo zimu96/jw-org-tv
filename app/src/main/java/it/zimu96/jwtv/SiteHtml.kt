@@ -71,7 +71,16 @@ object SiteHtml {
 </style>"""
 
     /** Pagina del sito (con gli stili e senza JavaScript) tagliata attorno al contenuto: (prima, dopo). */
+    @Volatile private var shellMem: Pair<Long, Pair<String, String>>? = null
+
+    /** Prepara in anticipo la cornice del sito (si chiama all'avvio): la prima pagina non aspetta. */
+    fun warm(ctx: Context) {
+        val app = ctx.applicationContext
+        Thread { try { shell(app) } catch (e: Exception) { /* non importante */ } }.start()
+    }
+
     private fun shell(ctx: Context): Pair<String, String> {
+        shellMem?.let { if (System.currentTimeMillis() - it.first < DAY) return it.second }
         val cache = File(ctx.cacheDir, "site-shell.html")
         var html: String? = null
         if (cache.exists() && System.currentTimeMillis() - cache.lastModified() < DAY) html = cache.readText()
@@ -103,7 +112,9 @@ object SiteHtml {
             val j = h.indexOf("</main>")
             if (i >= 0 && j > i) {
                 val open = h.indexOf('>', i) + 1
-                return h.substring(0, open).replace("</head>", "$STYLE</head>") to h.substring(j)
+                val res = h.substring(0, open).replace("</head>", "$STYLE</head>") to h.substring(j)
+                shellMem = System.currentTimeMillis() to res
+                return res
             }
         }
         // Senza la pagina del sito (nessuna rete e nessuna copia): una pagina semplice, scura
@@ -135,7 +146,7 @@ object SiteHtml {
 
     /** Una scheda (modello «shared/_synopsis.html» del sito). */
     private fun card(link: String, img: String?, title: String, overlay: String?, ctxTtl: String? = null): String {
-        val i = if (img != null) "<img src=\"${esc(img)}\" />" else ""
+        val i = if (img != null) "<img src=\"${esc(img)}\" loading=\"lazy\" decoding=\"async\" />" else ""
         val o = if (overlay != null) {
             "<div class=\"syn-img-overlay\"><span class=\"syn-img-overlay-icon jwf-jw-icons-all jwi-play\"></span>" +
                 "<span class=\"syn-img-overlay-text\">${esc(overlay)}</span></div>"

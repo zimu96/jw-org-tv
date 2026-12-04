@@ -77,7 +77,22 @@ object JwApi {
         }.start()
     }
 
+    private val videoCache = HashMap<String, Pair<Long, VideoInfo>>()
+
+    /** Le informazioni di un video, ricordate per un'ora: tornando indietro dal lettore la pagina è subito pronta. */
     private fun loadVideo(lank: String): VideoInfo? {
+        synchronized(videoCache) {
+            videoCache[lank]?.takeIf { System.currentTimeMillis() - it.first < VALIDITA_MS }?.let { return it.second }
+        }
+        val v = loadVideoNet(lank) ?: return null
+        synchronized(videoCache) {
+            if (videoCache.size > 40) videoCache.clear()
+            videoCache[lank] = System.currentTimeMillis() to v
+        }
+        return v
+    }
+
+    private fun loadVideoNet(lank: String): VideoInfo? {
         val json = get("media-items/$LINGUA/${Uri.encode(lank)}?clientType=www") ?: return null
         val media = json.optJSONArray("media")?.optJSONObject(0) ?: return null
         val files = media.optJSONArray("files") ?: return null

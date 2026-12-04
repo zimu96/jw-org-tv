@@ -257,6 +257,7 @@ class MainActivity : Activity() {
         }
         // L'elenco principale dei video si scarica in anticipo: il primo clic sarà immediato
         JwApi.prefetch()
+        SiteHtml.warm(this)
         // La fila «Ultime novità» nella schermata iniziale della TV (in sottofondo, al massimo ogni 6 ore)
         HomeChannel.publishLatest(this)
         web.loadUrl(HOME)
