@@ -8,7 +8,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Il servizio pubblico dei video di jw.org (lo stesso che usa l'app per Linux JW-LibriX, vedi Utility/Mediator.py).
+ * Il servizio pubblico dei video di jw.org (il «mediator», lo stesso che usa il sito).
  * Risponde in meno di un secondo con gli elenchi e con tutte le risoluzioni di un video; il sito, invece, prima di
  * mostrare l'elenco o il video fa girare molto JavaScript e sulla Chromecast HD ci mette anche uno o due minuti.
  */

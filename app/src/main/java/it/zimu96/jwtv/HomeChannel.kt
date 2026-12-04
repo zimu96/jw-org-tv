@@ -110,8 +110,7 @@ object HomeChannel {
     }
 
     /**
-     * «In primo piano» della home: i riquadri grandi in alto (`billboard`, cercati per classe e non per posizione,
-     * come fa l'app per Linux) e la griglia «In primo piano». Cambiano quando cambia il sito.
+     * «In primo piano» della home: i riquadri grandi in alto (`billboard`, cercati per classe e non per posizione) e la griglia «In primo piano». Cambiano quando cambia il sito.
      */
     private fun fetchFeatured(): Pair<List<News>, List<News>> {
         val html = download("https://www.jw.org/it/") ?: return Pair(emptyList(), emptyList())
