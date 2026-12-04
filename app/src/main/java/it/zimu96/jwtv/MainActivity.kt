@@ -419,12 +419,18 @@ class MainActivity : Activity() {
         handleLink(intent)
     }
 
-    /** Una scheda della schermata iniziale: jwtv://video/<chiave> fa partire quel video, jwtv://video/library l'elenco. */
+    /** Una scheda della schermata iniziale: jwtv://video/<chiave> fa partire il video, jwtv://page?u=<indirizzo> apre una pagina del sito. */
     private fun handleLink(i: Intent?) {
         val u = i?.data ?: return
         if (u.scheme != "jwtv") return
-        val key = u.lastPathSegment ?: return
         i?.data = null
+        if (u.host == "page") {
+            val target = u.getQueryParameter("u") ?: return
+            // Solo pagine di jw.org
+            if (target.startsWith("https://www.jw.org/")) web.loadUrl(target)
+            return
+        }
+        val key = u.lastPathSegment ?: return
         if (key == "library") openLibrary(SiteHtml.ROOT_KEY) else root.post { openPlayer(key) }
     }
 

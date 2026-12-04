@@ -43,12 +43,13 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- Toccando una scheda nella schermata iniziale: jwtv://video/<chiave> apre quel video -->
+            <!-- Toccando una scheda nella schermata iniziale: jwtv://video/<chiave> apre quel video, jwtv://page?u=... una pagina del sito -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="jwtv" android:host="video" />
+                <data android:scheme="jwtv" android:host="page" />
             </intent-filter>
         </activity>
 

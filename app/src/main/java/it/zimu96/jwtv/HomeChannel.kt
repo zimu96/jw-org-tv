@@ -4,6 +4,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.BitmapFactory
 import android.net.Uri
+import android.text.Html
+import java.net.HttpURLConnection
+import java.net.URL
 import androidx.tvprovider.media.tv.PreviewChannel
 import androidx.tvprovider.media.tv.PreviewChannelHelper
 import androidx.tvprovider.media.tv.PreviewProgram
@@ -14,8 +17,8 @@ import android.content.BroadcastReceiver
 /**
  * Collegamento con la schermata iniziale di Android TV / Google TV.
  *
- * - **«Ultime novità»**: una fila di schede con i video più recenti di jw.org (la categoria «Ultimi video»).
- *   Toccando una scheda, il video parte subito nel lettore dell'app (indirizzo `jwtv://video/<chiave>`).
+ * - **«Cosa c'è di nuovo»**: una fila di schede con le voci della sezione «Scopri cosa c'è di nuovo» del sito
+ *   (articoli, notizie, riviste). Toccando una scheda si apre quella pagina del sito (indirizzo `jwtv://page?u=...`).
  * - **«Continua a guardare»**: un video interrotto a metà compare nella fila «Continua a guardare» della home.
  *
  * Android TV mostra volentieri le file di un'app; la Google TV più recente decide da sola cosa far vedere ed è meno
@@ -29,7 +32,7 @@ object HomeChannel {
     /** L'indirizzo che apre un video dalla schermata iniziale. */
     fun linkFor(key: String): Uri = Uri.parse("jwtv://video/$key")
 
-    /** Pubblica (o aggiorna) la fila «Ultime novità». Al massimo una volta ogni 6 ore, in sottofondo. */
+    /** Pubblica (o aggiorna) la fila «Cosa c'è di nuovo». Al massimo una volta ogni 6 ore, in sottofondo. */
     fun publishLatest(ctx: Context, force: Boolean = false) {
         val app = ctx.applicationContext
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -43,9 +46,84 @@ object HomeChannel {
         }.start()
     }
 
+    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false)
+
+    private fun download(url: String): String? {
+        val c = URL(url).openConnection() as HttpURLConnection
+        return try {
+            c.connectTimeout = 10000
+            c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12; Chromecast) Chrome/120 JW-ORG-TV")
+            if (c.responseCode == 200) c.inputStream.bufferedReader().use { it.readText() } else null
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    private fun clean(t: String): String =
+        Html.fromHtml(t.replace(Regex("<[^>]+>"), " "), Html.FROM_HTML_MODE_LEGACY).toString().replace(Regex("\\s+"), " ").trim()
+
+    private fun abs(href: String) = if (href.startsWith("http")) href else "https://www.jw.org$href"
+
+    /** Le schede (synopsis) di un pezzo di pagina del sito: titolo, collegamento, immagine grande. */
+    private fun parseSynopses(m: String, max: Int): List<News> {
+        val out = ArrayList<News>()
+        for (part in m.split("<div class=\"synopsis").drop(1)) {
+            val p = part.take(3000)
+            val h = Regex("<h3[^>]*>\\s*<a[^>]*href=['\"]([^'\"]+)['\"][^>]*>([\\s\\S]*?)</a>").find(p) ?: continue
+            val href = h.groupValues[1]
+            if (href.startsWith("/it/cosa-nuovo") || href.startsWith("/it/articoli-primo-piano")) continue
+            val title = clean(h.groupValues[2])
+            if (title.isEmpty()) continue
+            // Immagine grande (lg) già scritta nella pagina; ripiego: la miniatura del noscript portata a lg
+            var img = Regex("data-img-size-lg=['\"]([^'\"]+)['\"]").find(p)?.groupValues?.get(1)
+            if (img == null) {
+                img = Regex("<img[^>]+(?:src|data-src)=['\"]([^'\"]+)['\"]").find(p)?.groupValues?.get(1)
+                    ?.replace("assetsnffrgf-a.akamaihd.net", "cms-imgp.jw-cdn.org")?.replace("_xs.jpg", "_lg.jpg")
+            }
+            if (img != null && !img.startsWith("http")) img = null
+            val square = Regex("data-img-type=['\"](sqr|sqs)['\"]").containsMatchIn(p)
+            out.add(News(title, abs(href), img, square))
+            if (out.size >= max) break
+        }
+        return out
+    }
+
+    /** Le voci della sezione «Scopri cosa c'è di nuovo» del sito (articoli, notizie, riviste...), le prime 12. */
+    private fun fetchWhatsNew(): List<News> {
+        val html = download("https://www.jw.org/it/cosa-nuovo/") ?: return emptyList()
+        val i = html.indexOf("<main")
+        val j = html.indexOf("</main>")
+        return parseSynopses(if (i >= 0 && j > i) html.substring(i, j) else html, 12)
+    }
+
+    /**
+     * «In primo piano» della home: i riquadri grandi in alto (`billboard`, cercati per classe e non per posizione,
+     * come fa l'app per Linux) e la griglia «In primo piano». Cambiano quando cambia il sito.
+     */
+    private fun fetchFeatured(): List<News> {
+        val html = download("https://www.jw.org/it/") ?: return emptyList()
+        val out = ArrayList<News>()
+        val start = Regex("<div class=\"billboard(?![-\\w])")
+        val starts = start.findAll(html).map { it.range.first }.toList()
+        for ((k, s) in starts.withIndex()) {
+            val e = if (k + 1 < starts.size) starts[k + 1] else minOf(html.length, s + 20000)
+            val block = html.substring(s, e)
+            val t = Regex("<h3 class=\"billboardTitle[^\"]*\">\\s*<a href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>").find(block) ?: continue
+            val title = clean(t.groupValues[2])
+            if (title.isEmpty()) continue
+            val img = Regex("class=\"billboard-media-image\"[^>]*background-image:\\s*url\\(([^)]+)\\)").find(block)?.groupValues?.get(1)
+            out.add(News(title, abs(t.groupValues[1]), img?.trim('\'', '"')))
+        }
+        val g = html.indexOf("homeFeaturedGrid")
+        if (g >= 0) out.addAll(parseSynopses(html.substring(g, minOf(html.length, g + 30000)), 6))
+        return out.distinctBy { it.url }
+    }
+
     private fun publish(ctx: Context) {
-        val cat = JwApi.categorySync("LatestVideos") ?: return
-        val items = cat.media.take(10)
+        val featured = try { fetchFeatured() } catch (t: Throwable) { emptyList() }
+        val news = try { fetchWhatsNew() } catch (t: Throwable) { emptyList() }
+        val items = (featured + news).distinctBy { it.url }
         if (items.isEmpty()) return
         val helper = PreviewChannelHelper(ctx)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -53,9 +131,9 @@ object HomeChannel {
         if (id == -1L) {
             val logo = BitmapFactory.decodeResource(ctx.resources, R.drawable.banner)
             val channel = PreviewChannel.Builder()
-                .setDisplayName("JW.ORG: ultime novità")
-                .setDescription("I video più recenti di jw.org")
-                .setAppLinkIntentUri(Uri.parse("jwtv://video/library"))
+                .setDisplayName("JW.ORG: in primo piano e novità")
+                .setDescription("Le novità del sito jw.org")
+                .setAppLinkIntentUri(Uri.parse("jwtv://page?u=" + Uri.encode("https://www.jw.org/it/cosa-nuovo/")))
                 .setLogo(logo)
                 .build()
             // Il primo canale di un'app è «predefinito»: compare senza chiedere conferma
@@ -64,15 +142,16 @@ object HomeChannel {
         }
         // Via le schede vecchie, dentro quelle nuove
         ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramsUriForChannel(id), null, null)
-        for (m in items) {
+        for (n in items) {
             val b = PreviewProgram.Builder()
                 .setChannelId(id)
                 .setType(TvContractCompat.PreviewPrograms.TYPE_CLIP)
-                .setTitle(m.title)
-                .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9)
-                .setIntentUri(linkFor(m.lank))
-            if (m.seconds > 0) b.setDurationMillis(m.seconds * 1000)
-            m.image?.let { b.setPosterArtUri(Uri.parse(it)) }
+                .setTitle(n.title)
+                .setPosterArtAspectRatio(
+                    if (n.square) TvContractCompat.PreviewPrograms.ASPECT_RATIO_1_1 else TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9
+                )
+                .setIntentUri(Uri.parse("jwtv://page?u=" + Uri.encode(n.url)))
+            n.image?.let { b.setPosterArtUri(Uri.parse(it)) }
             helper.publishPreviewProgram(b.build())
         }
         p.edit().putLong("last", System.currentTimeMillis()).apply()
