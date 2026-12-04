@@ -147,10 +147,10 @@ object HomeChannel {
             }
         } catch (t: Throwable) { emptyList() }
         val news = try { fetchWhatsNew() } catch (t: Throwable) { emptyList() }
-        // Ordine: argomento del giorno/settimana, ultimi video, novità, poi «In primo piano»
+        // Ordine: argomento del giorno/settimana (primo riquadro), ultimi video, altri riquadri della home, novità, «In primo piano»
         // Niente doppioni: una voce già messa in alto non torna nelle sezioni dopo (stesso indirizzo o stesso titolo)
         val seenKeys = HashSet<String>()
-        val items = (topic + videos + news + grid).filter { n ->
+        val items = (topic.take(1) + videos + topic.drop(1) + news + grid).filter { n ->
             val t = "t:" + n.title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
             val u = n.video?.let { "v:$it" } ?: "u:" + n.url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
             seenKeys.add(u) and seenKeys.add(t)
