@@ -27,23 +27,35 @@ import android.content.BroadcastReceiver
  */
 object HomeChannel {
     private const val PREFS = "home"
-    private const val SIX_HOURS = 6L * 60 * 60 * 1000
+    private const val MIN_GAP = 15L * 60 * 1000
 
     /** L'indirizzo che apre un video dalla schermata iniziale. */
     fun linkFor(key: String): Uri = Uri.parse("jwtv://video/$key")
 
-    /** Pubblica (o aggiorna) la fila «Cosa c'è di nuovo». Al massimo una volta ogni 6 ore, in sottofondo. */
+    /**
+     * Pubblica (o aggiorna) la fila. Si chiama a ogni apertura dell'app (al massimo ogni 15 minuti) e subito dopo un
+     * aggiornamento dell'app; da sola ogni ora ci pensa [HomeRefreshJob], senza aprire l'app. In sottofondo.
+     */
     fun publishLatest(ctx: Context, force: Boolean = false) {
         val app = ctx.applicationContext
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        if (!force && System.currentTimeMillis() - p.getLong("last", 0L) < SIX_HOURS) return
+        val ver = try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (t: Throwable) { "" }
+        val newVersion = p.getString("ver", "") != ver
+        if (!force && !newVersion && System.currentTimeMillis() - p.getLong("last", 0L) < MIN_GAP) return
         Thread {
             try {
                 publish(app)
+                p.edit().putString("ver", ver).apply()
             } catch (t: Throwable) {
                 // la TV non supporta i canali, o non si può scrivere: nessun problema
             }
         }.start()
+        HomeRefreshJob.schedule(app)
+    }
+
+    /** Come [publishLatest] ma aspetta la fine (per il lavoro periodico, che è già in un altro thread). */
+    fun publishNow(ctx: Context) {
+        try { publish(ctx.applicationContext) } catch (t: Throwable) { /* nessun problema */ }
     }
 
     private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0)
@@ -116,7 +128,14 @@ object HomeChannel {
             out.add(News(title, abs(t.groupValues[1]), img?.trim('\'', '"')))
         }
         val g = html.indexOf("homeFeaturedGrid")
-        val grid = if (g >= 0) parseSynopses(html.substring(g, minOf(html.length, g + 30000)), 6) else emptyList()
+        var gEnd = minOf(html.length, g + 30000)
+        if (g >= 0) {
+            // Solo la sezione «In primo piano»: la sezione dopo («Video») ha un altro titolo
+            val next = html.indexOf("class=\"sectSynHdg\"", html.indexOf("class=\"sectSynHdg\"", g) + 10)
+            if (next in (g + 1) until gEnd) gEnd = next
+        }
+        val grid = if (g >= 0) parseSynopses(html.substring(g, gEnd), 6)
+            .filterNot { it.url.contains("bibbia-per-lo-studio") || it.title.contains("Bibbia online", true) } else emptyList()
         return Pair(out, grid)
     }
 
@@ -154,8 +173,9 @@ object HomeChannel {
         }
         // Via le schede vecchie, dentro quelle nuove
         ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramsUriForChannel(id), null, null)
-        for (n in items) {
+        for ((idx, n) in items.withIndex()) {
             val b = PreviewProgram.Builder()
+                .setWeight(1000 - idx)
                 .setChannelId(id)
                 .setType(TvContractCompat.PreviewPrograms.TYPE_CLIP)
                 .setTitle(n.title)
@@ -169,6 +189,7 @@ object HomeChannel {
         }
         p.edit().putLong("last", System.currentTimeMillis()).apply()
     }
+
 
     /** Mette (o aggiorna) il video interrotto a metà nella fila «Continua a guardare». */
     fun updateWatchNext(ctx: Context, key: String, title: String, image: String?, posMs: Long, durMs: Long) {
@@ -214,5 +235,38 @@ object HomeChannel {
 class HomeInitReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         HomeChannel.publishLatest(context, force = true)
+    }
+}
+
+/** Lavoro periodico del sistema: ogni ora (con la rete) aggiorna la fila nel launcher anche se l'app è chiusa. */
+class HomeRefreshJob : android.app.job.JobService() {
+    override fun onStartJob(params: android.app.job.JobParameters): Boolean {
+        Thread {
+            HomeChannel.publishNow(this)
+            jobFinished(params, false)
+        }.start()
+        return true
+    }
+
+    override fun onStopJob(params: android.app.job.JobParameters) = true
+
+    companion object {
+        private const val ID = 4711
+
+        fun schedule(ctx: Context) {
+            try {
+                val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as android.app.job.JobScheduler
+                if (js.getPendingJob(ID) != null) return
+                js.schedule(
+                    android.app.job.JobInfo.Builder(ID, android.content.ComponentName(ctx, HomeRefreshJob::class.java))
+                        .setPeriodic(60L * 60 * 1000)
+                        .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
+                        .setPersisted(true)
+                        .build()
+                )
+            } catch (t: Throwable) {
+                // non importante
+            }
+        }
     }
 }

@@ -260,7 +260,9 @@ class MainActivity : Activity() {
         SiteHtml.warm(this)
         // La fila «Ultime novità» nella schermata iniziale della TV (in sottofondo, al massimo ogni 6 ore)
         HomeChannel.publishLatest(this)
-        web.loadUrl(HOME)
+        val startKey = intent?.data?.takeIf { it.scheme == "jwtv" && it.host == "video" }?.lastPathSegment
+        val startPage = intent?.data?.takeIf { it.scheme == "jwtv" && it.host == "page" }?.getQueryParameter("u")
+        if (startKey == null && startPage == null) web.loadUrl(HOME) // da una scheda del launcher parte direttamente quella pagina
         web.requestFocus()
         updatePill()
         // Aperta da una scheda della schermata iniziale (jwtv://video/<chiave>)
@@ -340,6 +342,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                clearHistoryAt?.let { if (url != null && url.startsWith(it.trimEnd('/'))) { view.clearHistory(); clearHistoryAt = null } }
                 view.evaluateJavascript(Intercept.SCRIPT, null)
                 persistCookies(url)
             }
@@ -428,11 +431,13 @@ class MainActivity : Activity() {
         if (u.host == "page") {
             val target = u.getQueryParameter("u") ?: return
             // Solo pagine di jw.org
-            if (target.startsWith("https://www.jw.org/")) web.loadUrl(target)
+            if (target.startsWith("https://www.jw.org/")) { fromCard = true; clearHistoryAt = target; web.loadUrl(target) }
             return
         }
         val key = u.lastPathSegment ?: return
-        if (key == "library") openLibrary(SiteHtml.ROOT_KEY) else root.post { openPlayer(key) }
+        fromCard = true
+        // Prima la pagina del video (come sul sito), poi si preme per guardarlo
+        if (key == "library") openLibrary(SiteHtml.ROOT_KEY) else { clearHistoryAt = SiteHtml.videoUrl(key); web.loadUrl(clearHistoryAt!!) }
     }
 
     /** Elimina un video (kind «v») o un file (kind «d») scaricato, dopo conferma, e ricarica la pagina. */
@@ -829,8 +834,13 @@ class MainActivity : Activity() {
         return u == HOME.trimEnd('/')
     }
 
+    /** Aperta da una scheda del launcher: con Indietro dalla prima pagina si torna al launcher. */
+    private var fromCard = false
+    private var clearHistoryAt: String? = null
+
     private fun handleBack() {
         when {
+            fromCard && !web.canGoBack() -> finish()
             menu.visibility == View.VISIBLE -> hideMenu()
             customView != null -> closeCustomView()
             isHome(web.url) -> askExit()
