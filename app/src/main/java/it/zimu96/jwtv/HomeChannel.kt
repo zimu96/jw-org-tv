@@ -46,7 +46,7 @@ object HomeChannel {
         }.start()
     }
 
-    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false)
+    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0)
 
     private fun download(url: String): String? {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -101,8 +101,8 @@ object HomeChannel {
      * «In primo piano» della home: i riquadri grandi in alto (`billboard`, cercati per classe e non per posizione,
      * come fa l'app per Linux) e la griglia «In primo piano». Cambiano quando cambia il sito.
      */
-    private fun fetchFeatured(): List<News> {
-        val html = download("https://www.jw.org/it/") ?: return emptyList()
+    private fun fetchFeatured(): Pair<List<News>, List<News>> {
+        val html = download("https://www.jw.org/it/") ?: return Pair(emptyList(), emptyList())
         val out = ArrayList<News>()
         val start = Regex("<div class=\"billboard(?![-\\w])")
         val starts = start.findAll(html).map { it.range.first }.toList()
@@ -116,14 +116,20 @@ object HomeChannel {
             out.add(News(title, abs(t.groupValues[1]), img?.trim('\'', '"')))
         }
         val g = html.indexOf("homeFeaturedGrid")
-        if (g >= 0) out.addAll(parseSynopses(html.substring(g, minOf(html.length, g + 30000)), 6))
-        return out.distinctBy { it.url }
+        val grid = if (g >= 0) parseSynopses(html.substring(g, minOf(html.length, g + 30000)), 6) else emptyList()
+        return Pair(out, grid)
     }
 
     private fun publish(ctx: Context) {
-        val featured = try { fetchFeatured() } catch (t: Throwable) { emptyList() }
+        val (topic, grid) = try { fetchFeatured() } catch (t: Throwable) { Pair(emptyList<News>(), emptyList<News>()) }
+        val videos = try {
+            JwApi.categorySync("LatestVideos")?.media.orEmpty().take(8).map {
+                News(it.title, "", it.image, false, it.lank, it.seconds)
+            }
+        } catch (t: Throwable) { emptyList() }
         val news = try { fetchWhatsNew() } catch (t: Throwable) { emptyList() }
-        val items = (featured + news).distinctBy { it.url }
+        // Ordine: argomento del giorno/settimana, ultimi video, novità, poi «In primo piano»
+        val items = (topic + videos + news + grid).distinctBy { it.video ?: it.url }
         if (items.isEmpty()) return
         val helper = PreviewChannelHelper(ctx)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -150,7 +156,8 @@ object HomeChannel {
                 .setPosterArtAspectRatio(
                     if (n.square) TvContractCompat.PreviewPrograms.ASPECT_RATIO_1_1 else TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9
                 )
-                .setIntentUri(Uri.parse("jwtv://page?u=" + Uri.encode(n.url)))
+                .setIntentUri(if (n.video != null) linkFor(n.video) else Uri.parse("jwtv://page?u=" + Uri.encode(n.url)))
+            if (n.video != null && n.seconds > 0) b.setDurationMillis(n.seconds * 1000)
             n.image?.let { b.setPosterArtUri(Uri.parse(it)) }
             helper.publishPreviewProgram(b.build())
         }
