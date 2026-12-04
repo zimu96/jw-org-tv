@@ -11,6 +11,7 @@ import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.StateListDrawable
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Choreographer
 import android.view.Gravity
 import android.view.InputDevice
 import android.view.KeyEvent
@@ -36,17 +37,18 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import java.io.ByteArrayInputStream
 import kotlin.math.max
-import kotlin.math.min
 
 /**
  * JW.ORG TV: il sito jw.org a schermo intero, pensato per Android TV / Google TV (telecomando con D-pad).
  *
  * - Nessuna barra né menu in vista: solo la pagina, una sottile barra blu di caricamento in cima e la freccia.
  * - Il sito è bloccato su jw.org: i collegamenti verso altri siti non si aprono.
- * - D-pad = freccia del mouse (sparisce da ferma), centro = clic, ai bordi scorre la pagina.
- * - I video del sito si aprono nel lettore nativo dell'app ([PlayerActivity]), molto più veloce.
+ * - D-pad = freccia del mouse: si muove in modo continuo e libero (come un mouse), sparisce da ferma, il centro
+ *   clicca (con una rotellina blu che conferma il clic) e ai bordi scorre la pagina.
+ * - I video del sito partono subito nel lettore nativo ([PlayerActivity]); le pagine dei video e i loro elenchi
+ *   sono nativi e veloci ([VideoPageActivity], [LibraryActivity]); le immagini si ingrandiscono ([ImageActivity]).
  * - Indietro torna alle pagine precedenti; dalla home chiede se uscire.
- * - Tasto Menu (o Indietro tenuto premuto) = menu nascosto: Home, Ricarica, Freccia, Esci.
+ * - Tasto Menu (o Indietro tenuto premuto) = menu nascosto: Home, Video, Ricarica, Freccia, Esci.
  */
 class MainActivity : Activity() {
     companion object {
@@ -70,6 +72,53 @@ class MainActivity : Activity() {
     private var longBack = false
     private var exitDialog: AlertDialog? = null
 
+    // Movimento continuo della freccia: una direzione per asse (-1, 0, +1), aggiornata a ogni fotogramma
+    private var dirX = 0
+    private var dirY = 0
+    private var moving = false
+    private var moveStartMs = 0L
+    private var lastFrameNs = 0L
+    private var scrollRemX = 0f
+    private var scrollRemY = 0f
+    private val frameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (dirX == 0 && dirY == 0) {
+                moving = false
+                return
+            }
+            val dt = if (lastFrameNs == 0L) 0.016f else ((frameTimeNanos - lastFrameNs) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            lastFrameNs = frameTimeNanos
+            // Parte lenta (per puntare con precisione) e accelera con dolcezza fino alla velocità massima
+            val held = (SystemClock.uptimeMillis() - moveStartMs) / 1000f
+            val speed = (220f + 800f * (held / 0.8f).coerceIn(0f, 1f)) * d // pixel al secondo
+            val dx = dirX * speed * dt
+            val dy = dirY * speed * dt
+            val w = root.width
+            val h = root.height
+            val m = 24f * d
+            // Contro il bordo dello schermo la freccia si ferma e scorre la pagina
+            if (dy != 0f && ((dy < 0 && cursor.cy <= m) || (dy > 0 && cursor.cy >= h - m))) {
+                scrollRemY += dy * 1.6f
+                val s = scrollRemY.toInt()
+                if (s != 0) {
+                    web.scrollBy(0, s)
+                    scrollRemY -= s
+                }
+            }
+            if (dx != 0f && ((dx < 0 && cursor.cx <= m) || (dx > 0 && cursor.cx >= w - m))) {
+                scrollRemX += dx * 1.6f
+                val s = scrollRemX.toInt()
+                if (s != 0) {
+                    web.scrollBy(s, 0)
+                    scrollRemX -= s
+                }
+            }
+            cursor.place(cursor.cx + dx, cursor.cy + dy, w, h)
+            cursor.wake()
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
     /** Il sito chiama questi metodi (script iniettato, vedi [Intercept]). */
     inner class Bridge {
         @JavascriptInterface
@@ -80,6 +129,11 @@ class MainActivity : Activity() {
         @JavascriptInterface
         fun openCategory(key: String) {
             runOnUiThread { openLibrary(key) }
+        }
+
+        @JavascriptInterface
+        fun openImage(url: String) {
+            runOnUiThread { openImage(url) }
         }
     }
 
@@ -141,6 +195,7 @@ class MainActivity : Activity() {
             cacheMode = WebSettings.LOAD_DEFAULT
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportMultipleWindows(false)
+            javaScriptCanOpenWindowsAutomatically = false
         }
         w.addJavascriptInterface(Bridge(), "JwTv")
         w.webViewClient = object : WebViewClient() {
@@ -201,6 +256,7 @@ class MainActivity : Activity() {
                 }
                 customView = view
                 customCallback = callback
+                stopMove()
                 cursor.hideNow()
                 bar.visibility = View.INVISIBLE
                 root.addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -211,16 +267,29 @@ class MainActivity : Activity() {
         return w
     }
 
-    /** Apre il lettore nativo per il video [key]. */
+    /** Apre il lettore nativo per il video [key]: parte subito; con Indietro si vede la pagina del video. */
     private fun openPlayer(key: String) {
+        stopMove()
         cursor.hideNow()
-        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_KEY, key))
+        startActivity(
+            Intent(this, PlayerActivity::class.java)
+                .putExtra(PlayerActivity.EXTRA_KEY, key)
+                .putExtra(PlayerActivity.EXTRA_FROM_PAGE, false)
+        )
     }
 
     /** Apre gli elenchi nativi dei video, partendo dalla categoria [key]. */
     private fun openLibrary(key: String) {
+        stopMove()
         cursor.hideNow()
         startActivity(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.EXTRA_KEY, key))
+    }
+
+    /** Apre un'immagine del sito in un visualizzatore ingrandibile. */
+    private fun openImage(url: String) {
+        stopMove()
+        cursor.hideNow()
+        startActivity(Intent(this, ImageActivity::class.java).putExtra(ImageActivity.EXTRA_URL, url))
     }
 
     private fun closeCustomView() {
@@ -288,8 +357,9 @@ class MainActivity : Activity() {
         }
         l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
         l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(LibraryActivity.ROOT) })
+        l.addView(item("Video scaricati") { hideMenu(); openLibrary(LibraryActivity.OFFLINE) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
-        arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) cursor.hideNow() }
+        arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
         l.addView(arrowItem)
         l.addView(item("Esci") { finishAffinity() })
@@ -301,6 +371,7 @@ class MainActivity : Activity() {
     }
 
     private fun showMenu() {
+        stopMove()
         cursor.hideNow()
         menu.visibility = View.VISIBLE
         menu.getChildAt(0).requestFocus()
@@ -338,7 +409,7 @@ class MainActivity : Activity() {
         when (code) {
             KeyEvent.KEYCODE_DPAD_UP, KeyEvent.KEYCODE_DPAD_DOWN,
             KeyEvent.KEYCODE_DPAD_LEFT, KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (e.action == KeyEvent.ACTION_DOWN) moveCursor(code, e.repeatCount)
+                handleDirection(code, e)
                 return true
             }
             KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> {
@@ -349,40 +420,58 @@ class MainActivity : Activity() {
         return super.dispatchKeyEvent(e)
     }
 
-    private fun moveCursor(code: Int, repeat: Int) {
-        // Il passo aumenta tenendo premuto
-        val step = (12f + min(repeat, 24) * 3f) * d
-        var dx = 0f
-        var dy = 0f
-        when (code) {
-            KeyEvent.KEYCODE_DPAD_UP -> dy = -step
-            KeyEvent.KEYCODE_DPAD_DOWN -> dy = step
-            KeyEvent.KEYCODE_DPAD_LEFT -> dx = -step
-            KeyEvent.KEYCODE_DPAD_RIGHT -> dx = step
+    /** Premuto = la freccia parte e continua a muoversi finché tieni premuto; rilasciato = si ferma. */
+    private fun handleDirection(code: Int, e: KeyEvent) {
+        if (e.action == KeyEvent.ACTION_DOWN) {
+            if (e.repeatCount > 0) return // le ripetizioni del tasto non servono: il movimento è continuo
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> dirY = -1
+                KeyEvent.KEYCODE_DPAD_DOWN -> dirY = 1
+                KeyEvent.KEYCODE_DPAD_LEFT -> dirX = -1
+                KeyEvent.KEYCODE_DPAD_RIGHT -> dirX = 1
+            }
+            cursor.wake()
+            startMove()
+        } else if (e.action == KeyEvent.ACTION_UP) {
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> if (dirY == -1) dirY = 0
+                KeyEvent.KEYCODE_DPAD_DOWN -> if (dirY == 1) dirY = 0
+                KeyEvent.KEYCODE_DPAD_LEFT -> if (dirX == -1) dirX = 0
+                KeyEvent.KEYCODE_DPAD_RIGHT -> if (dirX == 1) dirX = 0
+            }
         }
-        // Ai bordi dello schermo la freccia non va oltre e scorre la pagina
-        val margin = 28f * d
-        val w = root.width
-        val h = root.height
-        if (dy < 0 && cursor.cy <= margin) web.scrollBy(0, (dy * 2).toInt())
-        if (dy > 0 && cursor.cy >= h - margin) web.scrollBy(0, (dy * 2).toInt())
-        if (dx < 0 && cursor.cx <= margin) web.scrollBy((dx * 2).toInt(), 0)
-        if (dx > 0 && cursor.cx >= w - margin) web.scrollBy((dx * 2).toInt(), 0)
-        cursor.place(cursor.cx + dx, cursor.cy + dy, w, h)
-        cursor.wake()
     }
 
-    /** Il centro del telecomando = tocco sullo schermo dove sta la freccia. */
+    private fun startMove() {
+        if (moving) return
+        moving = true
+        moveStartMs = SystemClock.uptimeMillis()
+        lastFrameNs = 0L
+        Choreographer.getInstance().postFrameCallback(frameCallback)
+    }
+
+    private fun stopMove() {
+        dirX = 0
+        dirY = 0
+        moving = false
+        scrollRemX = 0f
+        scrollRemY = 0f
+        Choreographer.getInstance().removeFrameCallback(frameCallback)
+    }
+
+    /** Il centro del telecomando = tocco sullo schermo dove sta la freccia (con la rotellina blu di conferma). */
     private fun clickCursor(action: Int) {
         when (action) {
             KeyEvent.ACTION_DOWN -> if (!clickHeld) {
                 clickHeld = true
                 clickDownTime = SystemClock.uptimeMillis()
                 cursor.wake()
+                cursor.pressStart()
                 sendTouch(MotionEvent.ACTION_DOWN)
             }
             KeyEvent.ACTION_UP -> if (clickHeld) {
                 clickHeld = false
+                cursor.pressEnd()
                 sendTouch(MotionEvent.ACTION_UP)
             }
         }
@@ -451,6 +540,7 @@ class MainActivity : Activity() {
     /** Dalla home, Indietro chiede se uscire dall'app. */
     private fun askExit() {
         if (exitDialog?.isShowing == true) return
+        stopMove()
         cursor.hideNow()
         val dlg = AlertDialog.Builder(this)
             .setTitle("Uscire dall'app?")
@@ -484,11 +574,15 @@ class MainActivity : Activity() {
     }
 
     override fun onPause() {
+        // Se si apre un altro schermo mentre un tasto è premuto, la freccia non deve restare in movimento
+        stopMove()
+        clickHeld = false
         web.onPause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        stopMove()
         exitDialog?.dismiss()
         root.removeAllViews()
         web.destroy()

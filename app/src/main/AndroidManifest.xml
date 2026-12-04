@@ -49,6 +49,18 @@
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
 
+        <!-- Pagina di un video (descrizione e correlati), immagine ingrandibile -->
+        <activity
+            android:name=".VideoPageActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
+        <activity
+            android:name=".ImageActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
+
         <!-- Lettore video nativo: sostituisce quello pesante del sito -->
         <activity
             android:name=".PlayerActivity"

@@ -1,6 +1,7 @@
 package it.zimu96.jwtv
 
 import android.app.Activity
+import android.content.Intent
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -14,7 +15,6 @@ import android.view.Gravity
 import android.view.KeyEvent
 import android.view.SurfaceView
 import android.view.View
-import android.view.ViewGroup
 import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -39,16 +39,19 @@ import kotlin.math.abs
 /**
  * Lettore video nativo, a tutto schermo, al posto di quello pesante del sito.
  *
- * - Parte con la risoluzione PIÙ ALTA che il sito offre per quel video; il tasto «Risoluzione» la cambia al volo.
+ * - Parte con la risoluzione PIÙ ALTA che il sito offre per quel video; il tasto «Qualità» la cambia al volo.
+ * - Se il video è stato scaricato parte da quello salvato (anche senza rete) e lo dice («offline»).
  * - Il D-pad comanda un vero lettore, in due modi insieme:
  *   a barra nascosta: centro = play/pausa, sinistra/destra = ∓10 s (più lungo se tieni premuto), su/giù = mostra la barra;
  *   a barra visibile: i pulsanti si scorrono con sinistra/destra e si premono con il centro; giù nasconde la barra.
- * - Indietro chiude il video (o il menu delle risoluzioni, se aperto) e torna a dov'eri.
+ * - Tasti «Scarica» / «Elimina» per vederlo offline, e «Pagina» per andare alla pagina del video con i correlati.
+ * - Indietro chiude il video (o il menu delle risoluzioni, se aperto) e porta alla pagina del video ([VideoPageActivity]).
  * - Qui NON c'è la freccia del mouse.
  */
 class PlayerActivity : Activity() {
     companion object {
         const val EXTRA_KEY = "key"
+        const val EXTRA_FROM_PAGE = "fromPage"
     }
 
     private val h = Handler(Looper.getMainLooper())
@@ -67,15 +70,23 @@ class PlayerActivity : Activity() {
     private lateinit var btnFwd: TextView
     private lateinit var btnQuality: TextView
     private lateinit var btnSubs: TextView
+    private lateinit var btnDl: TextView
+    private lateinit var btnPage: TextView
     private lateinit var hint: TextView
     private lateinit var menuPanel: LinearLayout
 
+    private var key = ""
+    private var fromPage = false
     private var player: ExoPlayer? = null
     private var info: JwApi.VideoInfo? = null
     private var current: JwApi.Quality? = null
+    private var offline: Offline.Item? = null
+    private var playingLocal = false
+    private var title = ""
     private var subsOn = false
     private var barVisible = false
     private var menuOpen = false
+    private var leaving = false
 
     private val hideBarRun = Runnable { if (player?.isPlaying == true && !menuOpen) hideBar() }
     private val hideHintRun = Runnable { hint.visibility = View.GONE }
@@ -93,19 +104,36 @@ class PlayerActivity : Activity() {
         buildUi()
         setContentView(root)
         hideSystemBars()
-        val key = intent.getStringExtra(EXTRA_KEY)
-        if (key == null) {
-            finish()
-            return
-        }
-        JwApi.fetchVideo(key) { result ->
-            runOnUiThread {
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                if (result == null) {
-                    Toast.makeText(this, "Non riesco a caricare il video. Controlla la rete.", Toast.LENGTH_LONG).show()
-                    finish()
-                } else {
-                    start(result)
+        key = intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
+        fromPage = intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
+
+        offline = Offline.get(this, key)
+        // Se un download di questo video è già in corso, la barra ne segue l'avanzamento
+        Offline.attach(key, { updateButtons() }, { ok, msg -> downloadEnded(ok, msg) })
+
+        val local = offline
+        if (local != null) {
+            // Scaricato: parte subito da quello salvato, senza aspettare la rete
+            startLocal(local)
+            JwApi.fetchVideo(key) { result ->
+                runOnUiThread {
+                    if (!isFinishing && !isDestroyed && result != null) {
+                        info = result
+                        updateButtons()
+                    }
+                }
+            }
+        } else {
+            spinner.visibility = View.VISIBLE
+            JwApi.fetchVideo(key) { result ->
+                runOnUiThread {
+                    if (isFinishing || isDestroyed) return@runOnUiThread
+                    if (result == null) {
+                        Toast.makeText(this, "Non riesco a caricare il video. Controlla la rete.", Toast.LENGTH_LONG).show()
+                        finish()
+                    } else {
+                        startOnline(result)
+                    }
                 }
             }
         }
@@ -167,11 +195,13 @@ class PlayerActivity : Activity() {
         btnBack = button("-10 s") { seekBy(-10_000) }
         btnPlay = button("Pausa") { toggle() }
         btnFwd = button("+10 s") { seekBy(10_000) }
-        btnQuality = button("Risoluzione") { openMenu() }
+        btnQuality = button("Qualità") { openMenu() }
         btnSubs = button("Sottotitoli: no") { toggleSubs() }
         btnSubs.visibility = View.GONE
-        for (b in listOf(btnBack, btnPlay, btnFwd, btnQuality, btnSubs)) {
-            row.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (14 * d).toInt() })
+        btnDl = button("Scarica") { onDownloadClick() }
+        btnPage = button("Pagina") { leave(forcePage = true) }
+        for (b in listOf(btnBack, btnPlay, btnFwd, btnQuality, btnSubs, btnDl, btnPage)) {
+            row.addView(b, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = (10 * d).toInt() })
         }
         controls.addView(row, LinearLayout.LayoutParams(-2, -2).apply { topMargin = (10 * d).toInt() })
         root.addView(controls, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -199,9 +229,9 @@ class PlayerActivity : Activity() {
 
     private fun button(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
         this.text = text
-        textSize = 22f
+        textSize = 18f
         setTextColor(Color.WHITE)
-        setPadding((26 * d).toInt(), (14 * d).toInt(), (26 * d).toInt(), (14 * d).toInt())
+        setPadding((18 * d).toInt(), (12 * d).toInt(), (18 * d).toInt(), (12 * d).toInt())
         isFocusable = true
         isClickable = true
         background = focusBackground()
@@ -209,7 +239,8 @@ class PlayerActivity : Activity() {
     }
 
     private fun menuItem(text: String, onClick: () -> Unit): TextView = button(text, onClick).apply {
-        minWidth = (300 * d).toInt()
+        minWidth = (320 * d).toInt()
+        textSize = 22f
         background = StateListDrawable().apply {
             addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
                 setColor(getColor(R.color.barra_blu))
@@ -221,14 +252,25 @@ class PlayerActivity : Activity() {
 
     // ------------------------------------------------------------------ riproduzione
 
-    private fun start(v: JwApi.VideoInfo) {
+    private fun startOnline(v: JwApi.VideoInfo) {
         info = v
-        titleView.text = v.title
+        title = v.title
         // La risoluzione più alta offerta dal sito per questo video
         current = v.qualities.first()
+        playingLocal = false
         btnSubs.visibility = if (v.qualities.any { it.subs != null }) View.VISIBLE else View.GONE
         updateButtons()
-        play(current!!, 0L)
+        playUrl(current!!.url, current!!.subs ?: v.qualities.firstNotNullOfOrNull { it.subs }, 0L)
+        h.post(tick)
+    }
+
+    private fun startLocal(o: Offline.Item) {
+        title = o.title
+        playingLocal = true
+        current = null
+        btnSubs.visibility = if (o.subs != null) View.VISIBLE else View.GONE
+        updateButtons()
+        play(Uri.fromFile(o.file), o.subs?.let { Uri.fromFile(it) }, 0L)
         h.post(tick)
     }
 
@@ -244,7 +286,7 @@ class PlayerActivity : Activity() {
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                if (state == Player.STATE_ENDED) finish()
+                if (state == Player.STATE_ENDED) leave()
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -262,14 +304,15 @@ class PlayerActivity : Activity() {
         return p
     }
 
-    private fun play(q: JwApi.Quality, startMs: Long) {
+    private fun playUrl(url: String, subsUrl: String?, startMs: Long) = play(Uri.parse(url), subsUrl?.let { Uri.parse(it) }, startMs)
+
+    private fun play(uri: Uri, subs: Uri?, startMs: Long) {
         val p = player ?: createPlayer()
-        val mi = MediaItem.Builder().setUri(q.url)
-        val subUrl = q.subs ?: info?.qualities?.firstNotNullOfOrNull { it.subs }
-        if (subUrl != null) {
+        val mi = MediaItem.Builder().setUri(uri)
+        if (subs != null) {
             mi.setSubtitleConfigurations(
                 listOf(
-                    MediaItem.SubtitleConfiguration.Builder(Uri.parse(subUrl))
+                    MediaItem.SubtitleConfiguration.Builder(subs)
                         .setMimeType(MimeTypes.TEXT_VTT)
                         .setLanguage("it")
                         .setSelectionFlags(C.SELECTION_FLAG_DEFAULT)
@@ -283,21 +326,33 @@ class PlayerActivity : Activity() {
         applySubs()
     }
 
-    /** Errore con questa risoluzione: si prova la più bassa successiva, dal punto in cui eri. */
+    /** Errore: il file scaricato non si apre → si prova online; online → si prova la risoluzione più bassa successiva. */
     private fun fallBack() {
-        val inf = info ?: return
-        val cur = current ?: return
-        val next = inf.qualities.getOrNull(inf.qualities.indexOf(cur) + 1)
-        if (next != null) {
-            Toast.makeText(this, "Passo a ${next.label}", Toast.LENGTH_SHORT).show()
-            val pos = player?.currentPosition ?: 0L
-            current = next
-            play(next, pos)
-            updateButtons()
-        } else {
-            Toast.makeText(this, "Non riesco a riprodurre il video", Toast.LENGTH_LONG).show()
-            finish()
+        val pos = player?.currentPosition ?: 0L
+        val inf = info
+        if (playingLocal) {
+            val q = inf?.qualities?.firstOrNull()
+            if (q != null) {
+                Toast.makeText(this, "Il file scaricato non si apre: guardo online", Toast.LENGTH_SHORT).show()
+                playingLocal = false
+                current = q
+                playUrl(q.url, q.subs, pos)
+                updateButtons()
+                return
+            }
+        } else if (inf != null) {
+            val cur = current
+            val next = if (cur != null) inf.qualities.getOrNull(inf.qualities.indexOf(cur) + 1) else null
+            if (next != null) {
+                Toast.makeText(this, "Passo a ${next.label}", Toast.LENGTH_SHORT).show()
+                current = next
+                playUrl(next.url, next.subs, pos)
+                updateButtons()
+                return
+            }
         }
+        Toast.makeText(this, "Non riesco a riprodurre il video", Toast.LENGTH_LONG).show()
+        finish()
     }
 
     private fun toggle() {
@@ -335,8 +390,65 @@ class PlayerActivity : Activity() {
 
     private fun updateButtons() {
         btnPlay.text = if (player?.isPlaying == true) "Pausa" else "Play"
-        btnQuality.text = "Risoluzione: " + (current?.label ?: "")
+        btnQuality.text = if (playingLocal) "Scaricato" else "Qualità: " + (current?.label ?: "")
         btnSubs.text = if (subsOn) "Sottotitoli: sì" else "Sottotitoli: no"
+        val p = Offline.progress(key)
+        btnDl.text = when {
+            offline != null -> "Elimina download"
+            p >= 0 -> "Scarico $p%"
+            else -> "Scarica"
+        }
+        titleView.text = if (playingLocal) "$title   (offline)" else title
+    }
+
+    // ------------------------------------------------------------------ download
+
+    private fun onDownloadClick() {
+        when {
+            offline != null -> {
+                val wasLocal = playingLocal
+                Offline.delete(this, key)
+                offline = null
+                Toast.makeText(this, "Download eliminato", Toast.LENGTH_SHORT).show()
+                if (wasLocal) {
+                    // Stava guardando quello scaricato: si passa online dallo stesso punto, se si può
+                    val q = info?.qualities?.firstOrNull()
+                    if (q != null) {
+                        val pos = player?.currentPosition ?: 0L
+                        playingLocal = false
+                        current = q
+                        playUrl(q.url, q.subs, pos)
+                    } else {
+                        leave()
+                        return
+                    }
+                }
+                updateButtons()
+            }
+            Offline.isActive(key) -> {
+                Offline.cancel(key)
+                Toast.makeText(this, "Download annullato", Toast.LENGTH_SHORT).show()
+                updateButtons()
+            }
+            else -> {
+                val inf = info
+                val q = current ?: inf?.qualities?.firstOrNull { it.height in 1..720 } ?: inf?.qualities?.lastOrNull()
+                if (inf == null || q == null) {
+                    Toast.makeText(this, "Serve la rete per scaricare", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Scarico a ${q.label}", Toast.LENGTH_SHORT).show()
+                    Offline.download(this, key, inf, q, { updateButtons() }, { ok, msg -> downloadEnded(ok, msg) })
+                    updateButtons()
+                }
+            }
+        }
+    }
+
+    private fun downloadEnded(ok: Boolean, msg: String?) {
+        if (isFinishing || isDestroyed) return
+        offline = if (ok) Offline.get(this, key) else null
+        Toast.makeText(this, if (ok) "Video scaricato: ora si vede anche offline" else (msg ?: "Download non riuscito"), Toast.LENGTH_LONG).show()
+        updateButtons()
     }
 
     // ------------------------------------------------------------------ barra e messaggi
@@ -352,6 +464,8 @@ class PlayerActivity : Activity() {
         if (barVisible) {
             seekBar.set(p.currentPosition, p.bufferedPosition, dur)
             timeView.text = fmt(p.currentPosition) + " / " + fmt(dur)
+            val prog = Offline.progress(key)
+            if (prog >= 0) updateButtons()
         }
     }
 
@@ -385,13 +499,24 @@ class PlayerActivity : Activity() {
     // ------------------------------------------------------------------ menu delle risoluzioni
 
     private fun openMenu() {
-        val inf = info ?: return
         menuPanel.removeAllViews()
         var focusIndex = 0
-        inf.qualities.forEachIndexed { i, q ->
-            if (q === current) focusIndex = i
-            val label = if (q === current) q.label + "   (in uso)" else q.label
+        var index = 0
+        offline?.let { o ->
+            if (playingLocal) focusIndex = index
+            val label = "Scaricato (${o.quality})" + if (playingLocal) "   (in uso)" else ""
+            menuPanel.addView(menuItem(label) { chooseLocal(o) })
+            index++
+        }
+        info?.qualities?.forEach { q ->
+            if (!playingLocal && q === current) focusIndex = index
+            val label = q.label + if (!playingLocal && q === current) "   (in uso)" else ""
             menuPanel.addView(menuItem(label) { choose(q) })
+            index++
+        }
+        if (menuPanel.childCount == 0) {
+            showHint("Nessun'altra qualità disponibile")
+            return
         }
         menuPanel.visibility = View.VISIBLE
         menuOpen = true
@@ -409,11 +534,38 @@ class PlayerActivity : Activity() {
     private fun choose(q: JwApi.Quality) {
         val pos = player?.currentPosition ?: 0L
         closeMenu()
-        if (q === current) return
+        if (!playingLocal && q === current) return
+        playingLocal = false
         current = q
-        play(q, pos)
+        playUrl(q.url, q.subs ?: info?.qualities?.firstNotNullOfOrNull { it.subs }, pos)
         updateButtons()
         showHint(q.label)
+    }
+
+    private fun chooseLocal(o: Offline.Item) {
+        val pos = player?.currentPosition ?: 0L
+        closeMenu()
+        if (playingLocal) return
+        playingLocal = true
+        current = null
+        play(Uri.fromFile(o.file), o.subs?.let { Uri.fromFile(it) }, pos)
+        updateButtons()
+        showHint("Scaricato")
+    }
+
+    // ------------------------------------------------------------------ uscita
+
+    /**
+     * Chiude il lettore. Se il video non è stato aperto dalla sua pagina, porta alla pagina del video (descrizione e
+     * correlati, già pronta); se invece si arriva da lì, torna semplicemente alla pagina.
+     */
+    private fun leave(forcePage: Boolean = false) {
+        if (leaving) return
+        leaving = true
+        if (!fromPage || forcePage) {
+            if (!fromPage) startActivity(Intent(this, VideoPageActivity::class.java).putExtra(VideoPageActivity.EXTRA_KEY, key))
+        }
+        finish()
     }
 
     // ------------------------------------------------------------------ tasti del telecomando
@@ -430,7 +582,7 @@ class PlayerActivity : Activity() {
         val up = e.action == KeyEvent.ACTION_UP
         if (code == KeyEvent.KEYCODE_BACK) {
             if (up) {
-                if (menuOpen) closeMenu() else finish()
+                if (menuOpen) closeMenu() else leave()
             }
             return true
         }

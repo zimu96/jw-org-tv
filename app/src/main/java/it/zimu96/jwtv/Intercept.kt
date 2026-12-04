@@ -1,8 +1,9 @@
 package it.zimu96.jwtv
 
 /**
- * Riconosce i video e gli elenchi video del sito e li toglie al JavaScript pesante di jw.org per darli all'app:
- * il lettore nativo ([PlayerActivity]) e gli elenchi nativi ([LibraryActivity]).
+ * Riconosce i video, gli elenchi video e le immagini del sito e li toglie al JavaScript pesante di jw.org per darli
+ * all'app: il lettore nativo ([PlayerActivity]), gli elenchi nativi ([LibraryActivity]) e l'immagine ingrandibile
+ * ([ImageActivity]).
  *
  * Sul sito un video si apre con un indirizzo come
  *   https://www.jw.org/it/biblioteca-digitale/video/#it/mediaitems/StudioMonthlyPrograms/pub-jwb-145_7_VIDEO
@@ -28,9 +29,10 @@ object Intercept {
     }
 
     /**
-     * Script iniettato nelle pagine: al clic su un collegamento a un video o a un elenco di video (fase di cattura,
-     * prima del codice del sito) lo ferma e chiama l'app. Se il sito cambia indirizzo da solo, chiama l'app e torna
-     * indietro, così il lettore pesante non resta aperto. Se non riconosce niente, la pagina funziona come prima.
+     * Script iniettato nelle pagine: al clic su un collegamento a un video o a un elenco di video, o su un'immagine
+     * (fase di cattura, prima del codice del sito) lo ferma e chiama l'app. Se il sito cambia indirizzo da solo,
+     * chiama l'app e torna indietro, così il lettore pesante non resta aperto. Le immagini dentro un collegamento a
+     * un'altra pagina restano normali (il clic apre la pagina). Se non riconosce niente, la pagina funziona come prima.
      * (Niente simbolo del dollaro qui dentro: è una stringa Kotlin.)
      */
     const val SCRIPT = """
@@ -39,6 +41,7 @@ object Intercept {
   window.__jwtv = 1;
   var VID = /(?:mediaitems\/(?:[^\/#?&]+\/)?|[?&]lank=)(pub-[^\/#?&]+_VIDEO)/i;
   var CAT = /#[A-Za-z-]+\/categories\/([A-Za-z0-9_]+)/;
+  var IMG = /\.(jpe?g|png|gif|webp)([?#]|${'$'})/i;
   var last = '', lastAt = 0;
   function once(id) {
     var now = Date.now();
@@ -56,12 +59,43 @@ object Intercept {
     if (c) { if (once('c' + c)) { try { JwTv.openCategory(c); } catch (e) {} } return true; }
     return false;
   }
+  function bestImg(img) {
+    var el = img, names = ['data-zoom', 'data-img-size-xl', 'data-img-size-lg'];
+    for (var k = 0; k < 4 && el && el.getAttribute; k++, el = el.parentElement) {
+      for (var i = 0; i < names.length; i++) {
+        var v = el.getAttribute(names[i]);
+        if (v && /^https?:/i.test(v)) return v;
+      }
+    }
+    return img.currentSrc || img.src || '';
+  }
+  function image(t) {
+    if (!t || t.tagName !== 'IMG') return false;
+    var r = t.getBoundingClientRect();
+    if ((t.naturalWidth || 0) < 200 || r.width < 120) return false;
+    var a = t.parentNode;
+    while (a && a.nodeType === 1 && a.tagName !== 'A') a = a.parentNode;
+    var u = '';
+    if (a && a.nodeType === 1) {
+      var h = a.getAttribute('href') || '';
+      if (h && h.charAt(0) !== '#' && !/^javascript:/i.test(h)) {
+        if (!IMG.test(h)) return false;
+        u = a.href;
+      }
+    }
+    if (!u) u = bestImg(t);
+    if (!u || !once('i' + u)) return false;
+    try { JwTv.openImage(u); } catch (e) { return false; }
+    return true;
+  }
   document.addEventListener('click', function (e) {
     var t = e.target;
     while (t && t.nodeType === 1 && t.tagName !== 'A') t = t.parentNode;
-    if (!t || t.nodeType !== 1) return;
-    var h = t.getAttribute('href') || '';
-    if (go(h) || go(t.href)) { e.preventDefault(); e.stopImmediatePropagation(); }
+    if (t && t.nodeType === 1) {
+      var h = t.getAttribute('href') || '';
+      if (go(h) || go(t.href)) { e.preventDefault(); e.stopImmediatePropagation(); return; }
+    }
+    if (image(e.target)) { e.preventDefault(); e.stopImmediatePropagation(); }
   }, true);
   window.addEventListener('hashchange', function () {
     if (go(location.href)) { try { history.back(); } catch (e) {} }

@@ -18,8 +18,15 @@ object JwApi {
     /** Una risoluzione di un video: etichetta («720p»), altezza, indirizzo del file e dei sottotitoli. */
     data class Quality(val label: String, val height: Int, val url: String, val subs: String?)
 
-    /** Un video con le sue risoluzioni, dalla più alta alla più bassa. */
-    data class VideoInfo(val title: String, val qualities: List<Quality>)
+    /** Un video con le sue risoluzioni (dalla più alta alla più bassa), descrizione, categoria e miniatura. */
+    data class VideoInfo(
+        val title: String,
+        val qualities: List<Quality>,
+        val description: String,
+        val category: String?,
+        val image: String?,
+        val seconds: Int
+    )
 
     /** Una voce di un elenco: un video (chiave del sito, titolo, miniatura, durata in secondi). */
     data class Media(val lank: String, val title: String, val image: String?, val seconds: Int)
@@ -85,7 +92,14 @@ object JwApi {
         }
         if (out.isEmpty()) return null
         out.sortByDescending { it.height }
-        return VideoInfo(media.optString("title"), out)
+        return VideoInfo(
+            media.optString("title"),
+            out,
+            media.optString("description"),
+            media.optString("primaryCategory").ifBlank { null },
+            image(media),
+            media.optDouble("duration", 0.0).toInt()
+        )
     }
 
     // ------------------------------------------------------------------ gli elenchi

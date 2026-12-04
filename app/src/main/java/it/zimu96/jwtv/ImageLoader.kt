@@ -45,6 +45,25 @@ object ImageLoader {
         }
     }
 
+    /** Scarica un'immagine grande a piena qualità (per lo zoom). Da chiamare fuori dal thread principale. */
+    fun fetchBitmap(url: String, maxW: Int): Bitmap? {
+        val c = URL(url).openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10000
+            c.readTimeout = 20000
+            if (c.responseCode != 200) return null
+            val bytes = c.inputStream.use { it.readBytes() }
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            var sample = 1
+            while (bounds.outWidth / sample > maxW) sample *= 2
+            val o = BitmapFactory.Options().apply { inSampleSize = sample }
+            return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+        } finally {
+            c.disconnect()
+        }
+    }
+
     private fun download(url: String, targetW: Int): Bitmap? {
         val c = URL(url).openConnection() as HttpURLConnection
         try {
