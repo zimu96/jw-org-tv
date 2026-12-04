@@ -2,6 +2,8 @@ package it.zimu96.jwtv
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.drawable.ColorDrawable
@@ -16,9 +18,11 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -30,6 +34,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import java.io.ByteArrayInputStream
 import kotlin.math.max
 import kotlin.math.min
 
@@ -39,7 +44,8 @@ import kotlin.math.min
  * - Nessuna barra né menu in vista: solo la pagina, una sottile barra blu di caricamento in cima e la freccia.
  * - Il sito è bloccato su jw.org: i collegamenti verso altri siti non si aprono.
  * - D-pad = freccia del mouse (sparisce da ferma), centro = clic, ai bordi scorre la pagina.
- * - Indietro torna alle pagine precedenti fino alla home del sito, e lì si ferma.
+ * - I video del sito si aprono nel lettore nativo dell'app ([PlayerActivity]), molto più veloce.
+ * - Indietro torna alle pagine precedenti; dalla home chiede se uscire.
  * - Tasto Menu (o Indietro tenuto premuto) = menu nascosto: Home, Ricarica, Freccia, Esci.
  */
 class MainActivity : Activity() {
@@ -62,6 +68,20 @@ class MainActivity : Activity() {
     private var clickHeld = false
     private var clickDownTime = 0L
     private var longBack = false
+    private var exitDialog: AlertDialog? = null
+
+    /** Il sito chiama questi metodi (script iniettato, vedi [Intercept]). */
+    inner class Bridge {
+        @JavascriptInterface
+        fun openVideo(key: String) {
+            runOnUiThread { openPlayer(key) }
+        }
+
+        @JavascriptInterface
+        fun openCategory(key: String) {
+            runOnUiThread { openLibrary(key) }
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,13 +102,22 @@ class MainActivity : Activity() {
         root.addView(bar, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (6 * d).toInt(), Gravity.TOP))
 
         cursor = CursorView(this)
-        root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
 
         menu = buildMenu()
         root.addView(menu, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
         setContentView(root)
         hideSystemBars()
+        root.post { cursor.place(root.width / 2f, root.height / 2f, root.width, root.height) }
+        // Cache su disco con tetto fisso (20 MB) per le richieste di rete dell'app (elenchi e miniature)
+        try {
+            android.net.http.HttpResponseCache.install(java.io.File(cacheDir, "http"), 20L * 1024 * 1024)
+        } catch (e: Exception) {
+            // non importante
+        }
+        // L'elenco principale dei video si scarica in anticipo: il primo clic sarà immediato
+        JwApi.prefetch()
         web.loadUrl(HOME)
         web.requestFocus()
     }
@@ -102,7 +131,7 @@ class MainActivity : Activity() {
         with(w.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
-            mediaPlaybackRequiresUserGesture = false
+            mediaPlaybackRequiresUserGesture = true
             loadWithOverviewMode = true
             useWideViewPort = true
             setSupportZoom(false)
@@ -113,9 +142,20 @@ class MainActivity : Activity() {
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
             setSupportMultipleWindows(false)
         }
+        w.addJavascriptInterface(Bridge(), "JwTv")
         w.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val u = request.url
+                // Un collegamento diretto a un video: lo prende il lettore dell'app
+                Intercept.videoKey(u.toString())?.let {
+                    openPlayer(it)
+                    return true
+                }
+                // La pagina dei video o un suo elenco: lo fa l'app, veloce, al posto del sito
+                Intercept.libraryKey(u.toString())?.let {
+                    openLibrary(it)
+                    return true
+                }
                 val host = u.host ?: return true
                 val ok = (u.scheme == "https" || u.scheme == "http") && (host == HOST || host == "jw.org")
                 if (!ok) {
@@ -125,7 +165,24 @@ class MainActivity : Activity() {
                 return false
             }
 
-            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) = showBar()
+            // Lo script di Google Cast serve solo per mandare il video a un'altra TV: sulla Chromecast è solo
+            // lavoro inutile a ogni pagina, quindi non lo si scarica.
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+                val u = request.url.toString()
+                if (u.contains("gstatic.com/cv/js/sender")) {
+                    return WebResourceResponse("text/javascript", "utf-8", ByteArrayInputStream(ByteArray(0)))
+                }
+                return null
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                showBar()
+                view.evaluateJavascript(Intercept.SCRIPT, null)
+            }
+
+            override fun onPageFinished(view: WebView, url: String?) {
+                view.evaluateJavascript(Intercept.SCRIPT, null)
+            }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 // Il processo del browser è stato chiuso da Android (poca memoria): si riparte pulito
@@ -152,6 +209,18 @@ class MainActivity : Activity() {
             override fun onHideCustomView() = closeCustomView()
         }
         return w
+    }
+
+    /** Apre il lettore nativo per il video [key]. */
+    private fun openPlayer(key: String) {
+        cursor.hideNow()
+        startActivity(Intent(this, PlayerActivity::class.java).putExtra(PlayerActivity.EXTRA_KEY, key))
+    }
+
+    /** Apre gli elenchi nativi dei video, partendo dalla categoria [key]. */
+    private fun openLibrary(key: String) {
+        cursor.hideNow()
+        startActivity(Intent(this, LibraryActivity::class.java).putExtra(LibraryActivity.EXTRA_KEY, key))
     }
 
     private fun closeCustomView() {
@@ -218,6 +287,7 @@ class MainActivity : Activity() {
             setOnClickListener { action() }
         }
         l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
+        l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(LibraryActivity.ROOT) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) cursor.hideNow() }
         updateArrowItem()
@@ -248,6 +318,8 @@ class MainActivity : Activity() {
 
     override fun dispatchKeyEvent(e: KeyEvent): Boolean {
         val code = e.keyCode
+        // Domanda «uscire?» aperta: i tasti sono suoi
+        if (exitDialog?.isShowing == true) return super.dispatchKeyEvent(e)
         // Menu aperto: i tasti navigano tra le voci; il tasto Menu lo chiude
         if (menu.visibility == View.VISIBLE) {
             if (code == KeyEvent.KEYCODE_MENU) {
@@ -279,7 +351,7 @@ class MainActivity : Activity() {
 
     private fun moveCursor(code: Int, repeat: Int) {
         // Il passo aumenta tenendo premuto
-        val step = (10f + min(repeat, 20) * 2.5f) * d
+        val step = (12f + min(repeat, 24) * 3f) * d
         var dx = 0f
         var dy = 0f
         when (code) {
@@ -290,13 +362,13 @@ class MainActivity : Activity() {
         }
         // Ai bordi dello schermo la freccia non va oltre e scorre la pagina
         val margin = 28f * d
-        val w = cursor.width.toFloat()
-        val h = cursor.height.toFloat()
+        val w = root.width
+        val h = root.height
         if (dy < 0 && cursor.cy <= margin) web.scrollBy(0, (dy * 2).toInt())
         if (dy > 0 && cursor.cy >= h - margin) web.scrollBy(0, (dy * 2).toInt())
         if (dx < 0 && cursor.cx <= margin) web.scrollBy((dx * 2).toInt(), 0)
         if (dx > 0 && cursor.cx >= w - margin) web.scrollBy((dx * 2).toInt(), 0)
-        cursor.place(cursor.cx + dx, cursor.cy + dy)
+        cursor.place(cursor.cx + dx, cursor.cy + dy, w, h)
         cursor.wake()
     }
 
@@ -336,7 +408,7 @@ class MainActivity : Activity() {
     override fun onKeyLongPress(keyCode: Int, event: KeyEvent): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK) {
             longBack = true
-            if (menu.visibility != View.VISIBLE && customView == null) showMenu()
+            if (menu.visibility != View.VISIBLE && customView == null && exitDialog?.isShowing != true) showMenu()
             return true
         }
         return super.onKeyLongPress(keyCode, event)
@@ -363,12 +435,33 @@ class MainActivity : Activity() {
         when {
             menu.visibility == View.VISIBLE -> hideMenu()
             customView != null -> closeCustomView()
-            else -> {
-                val atHome = isHome(web.url)
-                // Si torna indietro fino alla home del sito e lì si ferma (niente uscita dall'app per sbaglio)
-                if (!atHome && web.canGoBack()) web.goBack() else if (!atHome) web.loadUrl(HOME)
-            }
+            isHome(web.url) -> askExit()
+            web.canGoBack() -> goBackFast()
+            else -> web.loadUrl(HOME)
         }
+    }
+
+    /** Indietro usando le pagine già scaricate (cache): molto più veloce che ricaricarle dalla rete. */
+    private fun goBackFast() {
+        web.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
+        web.goBack()
+        web.postDelayed({ web.settings.cacheMode = WebSettings.LOAD_DEFAULT }, 6000)
+    }
+
+    /** Dalla home, Indietro chiede se uscire dall'app. */
+    private fun askExit() {
+        if (exitDialog?.isShowing == true) return
+        cursor.hideNow()
+        val dlg = AlertDialog.Builder(this)
+            .setTitle("Uscire dall'app?")
+            .setMessage("Vuoi uscire da JW.ORG TV?")
+            .setPositiveButton("Sì") { _, _ -> finishAffinity() }
+            .setNegativeButton("No", null)
+            .create()
+        exitDialog = dlg
+        dlg.show()
+        // Il tasto «No» è quello selezionato: un Indietro di troppo non fa uscire
+        dlg.getButton(AlertDialog.BUTTON_NEGATIVE)?.requestFocus()
     }
 
     // ------------------------------------------------------------------ schermo intero e ciclo di vita
@@ -396,6 +489,7 @@ class MainActivity : Activity() {
     }
 
     override fun onDestroy() {
+        exitDialog?.dismiss()
         root.removeAllViews()
         web.destroy()
         super.onDestroy()

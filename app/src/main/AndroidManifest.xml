@@ -18,18 +18,43 @@
         android:usesCleartextTraffic="false"
         android:supportsRtl="false">
 
+        <!--
+            Icona, banner e nome anche sull'attività: la schermata iniziale della TV li legge da qui.
+            Due blocchi separati (LEANBACK_LAUNCHER per la TV, LAUNCHER come ripiego): in un blocco solo
+            alcune TV non mostrano l'app nell'elenco.
+        -->
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:label="@string/app_name"
+            android:icon="@mipmap/ic_launcher"
+            android:banner="@drawable/banner"
             android:launchMode="singleTask"
             android:screenOrientation="landscape"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
-                <category android:name="android.intent.category.LAUNCHER" />
                 <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
         </activity>
+
+        <!-- Elenchi dei video veloci: sostituiscono quelli pesanti del sito -->
+        <activity
+            android:name=".LibraryActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
+
+        <!-- Lettore video nativo: sostituisce quello pesante del sito -->
+        <activity
+            android:name=".PlayerActivity"
+            android:exported="false"
+            android:screenOrientation="landscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
     </application>
 
 </manifest>

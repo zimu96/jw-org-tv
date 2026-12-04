@@ -58,4 +58,9 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    // Lettore video: ExoPlayer (Media3) e la vista dei sottotitoli, niente altro
+    implementation("androidx.media3:media3-exoplayer:1.5.1")
+    implementation("androidx.media3:media3-ui:1.5.1")
+    // Elenchi dei video con focus da telecomando
+    implementation("androidx.recyclerview:recyclerview:1.3.2")
 }

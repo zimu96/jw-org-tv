@@ -1,0 +1,170 @@
+package it.zimu96.jwtv
+
+import android.net.Uri
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+
+/**
+ * Il servizio pubblico dei video di jw.org (lo stesso che usa l'app per Linux JW-LibriX, vedi Utility/Mediator.py).
+ * Risponde in meno di un secondo con gli elenchi e con tutte le risoluzioni di un video; il sito, invece, prima di
+ * mostrare l'elenco o il video fa girare molto JavaScript e sulla Chromecast HD ci mette anche uno o due minuti.
+ */
+object JwApi {
+    private const val BASE = "https://b.jw-cdn.org/apis/mediator/v1"
+    private const val LINGUA = "I" // italiano, come lo chiama il servizio
+    private const val VALIDITA_MS = 60L * 60 * 1000
+
+    /** Una risoluzione di un video: etichetta («720p»), altezza, indirizzo del file e dei sottotitoli. */
+    data class Quality(val label: String, val height: Int, val url: String, val subs: String?)
+
+    /** Un video con le sue risoluzioni, dalla più alta alla più bassa. */
+    data class VideoInfo(val title: String, val qualities: List<Quality>)
+
+    /** Una voce di un elenco: un video (chiave del sito, titolo, miniatura, durata in secondi). */
+    data class Media(val lank: String, val title: String, val image: String?, val seconds: Int)
+
+    /** Una sottocategoria (con una miniatura, se c'è). */
+    data class Sub(val key: String, val name: String, val image: String?)
+
+    /** Una categoria: le sue sottocategorie e i suoi video. */
+    data class Category(val key: String, val name: String, val subs: List<Sub>, val media: List<Media>)
+
+    private val cache = HashMap<String, Pair<Long, Category>>()
+
+    @Synchronized
+    private fun cached(key: String): Category? =
+        cache[key]?.takeIf { System.currentTimeMillis() - it.first < VALIDITA_MS }?.second
+
+    @Synchronized
+    private fun remember(c: Category) {
+        cache[c.key] = System.currentTimeMillis() to c
+    }
+
+    private fun get(path: String): JSONObject? {
+        val c = URL("$BASE/$path").openConnection() as HttpURLConnection
+        try {
+            c.connectTimeout = 10000
+            c.readTimeout = 20000
+            c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) JW-ORG-TV")
+            c.setRequestProperty("Accept", "application/json")
+            if (c.responseCode != 200) return null
+            return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+        } finally {
+            c.disconnect()
+        }
+    }
+
+    // ------------------------------------------------------------------ un video
+
+    /** Chiede il video [lank] e chiama [done] (da un altro thread) con il risultato, o null se non riesce. */
+    fun fetchVideo(lank: String, done: (VideoInfo?) -> Unit) {
+        Thread {
+            val info = try {
+                loadVideo(lank)
+            } catch (e: Exception) {
+                null
+            }
+            done(info)
+        }.start()
+    }
+
+    private fun loadVideo(lank: String): VideoInfo? {
+        val json = get("media-items/$LINGUA/${Uri.encode(lank)}?clientType=www") ?: return null
+        val media = json.optJSONArray("media")?.optJSONObject(0) ?: return null
+        val files = media.optJSONArray("files") ?: return null
+        val out = ArrayList<Quality>()
+        for (i in 0 until files.length()) {
+            val f = files.optJSONObject(i) ?: continue
+            val url = f.optString("progressiveDownloadURL")
+            if (url.isBlank() || !f.optString("mimetype", "video/mp4").startsWith("video")) continue
+            val h = f.optInt("frameHeight", 0)
+            val label = f.optString("label").ifBlank { if (h > 0) "${h}p" else "Video" }
+            val subs = f.optJSONObject("subtitles")?.optString("url")?.takeIf { it.isNotBlank() }
+            out.add(Quality(label, h, url, subs))
+        }
+        if (out.isEmpty()) return null
+        out.sortByDescending { it.height }
+        return VideoInfo(media.optString("title"), out)
+    }
+
+    // ------------------------------------------------------------------ gli elenchi
+
+    /** La miniatura più adatta di una voce (16:9 piccola, poi le altre forme). */
+    private fun image(o: JSONObject?): String? {
+        val im = o?.optJSONObject("images") ?: return null
+        for ((k, s) in listOf("wss" to "sm", "wss" to "lg", "lss" to "lg", "pnr" to "lg", "sqr" to "lg")) {
+            im.optJSONObject(k)?.optString(s)?.takeIf { it.isNotBlank() }?.let { return it }
+        }
+        return null
+    }
+
+    private fun parseMedia(arr: org.json.JSONArray?): List<Media> {
+        val out = ArrayList<Media>()
+        if (arr == null) return out
+        for (i in 0 until arr.length()) {
+            val m = arr.optJSONObject(i) ?: continue
+            val lank = m.optString("languageAgnosticNaturalKey")
+            if (!lank.endsWith("_VIDEO")) continue
+            out.add(Media(lank, m.optString("title"), image(m), m.optDouble("duration", 0.0).toInt()))
+        }
+        return out
+    }
+
+    /**
+     * Chiede una categoria (es. «VideoOnDemand» = tutte le categorie dei video). Se l'elenco è già in memoria
+     * (arrivato dentro quello della categoria sopra) risponde subito; chiama [done] da un altro thread.
+     */
+    fun fetchCategory(key: String, done: (Category?) -> Unit) {
+        cached(key)?.let {
+            done(it)
+            return
+        }
+        Thread {
+            val c = try {
+                loadCategory(key)
+            } catch (e: Exception) {
+                null
+            }
+            done(c)
+        }.start()
+    }
+
+    /** Scarica l'elenco principale in anticipo, così il primo clic è immediato (si chiama all'avvio dell'app). */
+    fun prefetch() {
+        if (cached("VideoOnDemand") != null) return
+        Thread {
+            try {
+                loadCategory("VideoOnDemand")
+            } catch (e: Exception) {
+                // non importante: si riproverà al clic
+            }
+        }.start()
+    }
+
+    private fun loadCategory(key: String): Category? {
+        val json = get("categories/$LINGUA/${Uri.encode(key)}?detailed=0&clientType=www") ?: return null
+        val cat = json.optJSONObject("category") ?: return null
+        val subsJson = cat.optJSONArray("subcategories")
+        val subs = ArrayList<Sub>()
+        if (subsJson != null) {
+            for (i in 0 until subsJson.length()) {
+                val s = subsJson.optJSONObject(i) ?: continue
+                val sk = s.optString("key")
+                if (sk.isBlank()) continue
+                val sm = parseMedia(s.optJSONArray("media"))
+                subs.add(Sub(sk, s.optString("name"), image(s) ?: sm.firstOrNull()?.image))
+                // Se la sottocategoria è arrivata già con i suoi video (e non ha altre sottocategorie), la si ricorda:
+                // aprirla dopo non richiede nuove richieste.
+                val nested = s.optJSONArray("subcategories")
+                if (sm.isNotEmpty() && (nested == null || nested.length() == 0)) {
+                    remember(Category(sk, s.optString("name"), emptyList(), sm))
+                }
+            }
+        }
+        val result = Category(cat.optString("key", key), cat.optString("name", ""), subs, parseMedia(cat.optJSONArray("media")))
+        remember(result)
+        if (result.key != key) synchronized(this) { cache[key] = System.currentTimeMillis() to result }
+        return result
+    }
+}
