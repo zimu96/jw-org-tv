@@ -173,10 +173,10 @@ object HomeChannel {
         } catch (t: Throwable) { emptyList() }
         // Video e audio recenti insieme, dal più nuovo a sinistra
         val recent = (videos + audio).sortedByDescending { it.published }
-        // Ordine: argomento (primo riquadro), video e audio recenti, riquadri a rotazione della home, novità, «In primo piano»
+        // Ordine: argomento (primo riquadro), video e audio recenti, novità, «In primo piano», in fondo i riquadri a rotazione della home
         // Niente doppioni: una voce già messa in alto non torna nelle sezioni dopo (stesso indirizzo, video o titolo)
         val seenKeys = HashSet<String>()
-        val items = (topic.take(1) + recent + topic.drop(1) + news + grid).filter { n ->
+        val items = (topic.take(1) + recent + news + grid + topic.drop(1)).filter { n ->
             val t = "t:" + norm(n.title)
             val u = n.video?.let { "v:$it" } ?: "u:" + n.url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
             seenKeys.add(u) and seenKeys.add(t)
