@@ -58,6 +58,8 @@ android {
 
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
+    // Schede e «Continua a guardare» nella schermata iniziale di Android TV / Google TV
+    implementation("androidx.tvprovider:tvprovider:1.0.0")
     // Lettore video: ExoPlayer (Media3) e la vista dei sottotitoli, niente altro
     implementation("androidx.media3:media3-exoplayer:1.5.1")
     implementation("androidx.media3:media3-ui:1.5.1")

@@ -92,6 +92,7 @@ class PlayerActivity : Activity() {
     private var menuOpen = false
     private var leaving = false
     private var fileMode = false
+    private var ended = false
 
     private val hideBarRun = Runnable { if (player?.isPlaying == true && !menuOpen) hideBar() }
     private val hideHintRun = Runnable { hint.visibility = View.GONE }
@@ -309,7 +310,11 @@ class PlayerActivity : Activity() {
         p.addListener(object : Player.Listener {
             override fun onPlaybackStateChanged(state: Int) {
                 spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
-                if (state == Player.STATE_ENDED) leave()
+                if (state == Player.STATE_ENDED) {
+                    ended = true
+                    HomeChannel.removeWatchNext(this@PlayerActivity, key)
+                    leave()
+                }
             }
 
             override fun onIsPlayingChanged(isPlaying: Boolean) {
@@ -686,8 +691,23 @@ class PlayerActivity : Activity() {
     }
 
     override fun onStop() {
+        saveWatchNext()
         player?.pause()
         super.onStop()
+    }
+
+    /** Un video interrotto a metà finisce nella fila «Continua a guardare» della schermata iniziale. */
+    private fun saveWatchNext() {
+        val p = player ?: return
+        if (fileMode || ended || key.isEmpty()) return
+        val dur = p.duration
+        val pos = p.currentPosition
+        if (dur == C.TIME_UNSET || dur <= 0) return
+        if (pos > 30_000L && dur - pos > 30_000L) {
+            HomeChannel.updateWatchNext(this, key, title, info?.image ?: offline?.image, pos, dur)
+        } else if (dur - pos <= 30_000L) {
+            HomeChannel.removeWatchNext(this, key)
+        }
     }
 
     override fun onDestroy() {

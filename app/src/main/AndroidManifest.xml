@@ -3,6 +3,8 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Schede nella schermata iniziale di Android TV / Google TV -->
+    <uses-permission android:name="com.android.providers.tv.permission.WRITE_EPG_DATA" />
 
     <!-- App per Android TV / Google TV: senza touchscreen, con telecomando -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -41,7 +43,21 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Toccando una scheda nella schermata iniziale: jwtv://video/<chiave> apre quel video -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="jwtv" android:host="video" />
+            </intent-filter>
         </activity>
+
+        <!-- Il sistema chiede all'app di preparare le schede per la schermata iniziale -->
+        <receiver android:name=".HomeInitReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.media.tv.action.INITIALIZE_PROGRAMS" />
+            </intent-filter>
+        </receiver>
 
         <!-- Immagine ingrandibile -->
         <!-- Lettori dei file scaricati: PDF (PDF.js) ed EPUB -->

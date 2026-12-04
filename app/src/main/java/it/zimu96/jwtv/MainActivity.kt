@@ -257,9 +257,13 @@ class MainActivity : Activity() {
         }
         // L'elenco principale dei video si scarica in anticipo: il primo clic sarà immediato
         JwApi.prefetch()
+        // La fila «Ultime novità» nella schermata iniziale della TV (in sottofondo, al massimo ogni 6 ore)
+        HomeChannel.publishLatest(this)
         web.loadUrl(HOME)
         web.requestFocus()
         updatePill()
+        // Aperta da una scheda della schermata iniziale (jwtv://video/<chiave>)
+        handleLink(intent)
 
         // Se l'app si era chiusa per un errore, lo dice (così si capisce cosa è successo)
         App.takeCrash(this)?.let { txt ->
@@ -412,6 +416,16 @@ class MainActivity : Activity() {
         super.onNewIntent(intent)
         setIntent(intent)
         intent.getStringExtra(EXTRA_SHOW_VIDEO)?.let { web.loadUrl(SiteHtml.videoUrl(it)) }
+        handleLink(intent)
+    }
+
+    /** Una scheda della schermata iniziale: jwtv://video/<chiave> fa partire quel video, jwtv://video/library l'elenco. */
+    private fun handleLink(i: Intent?) {
+        val u = i?.data ?: return
+        if (u.scheme != "jwtv") return
+        val key = u.lastPathSegment ?: return
+        i?.data = null
+        if (key == "library") openLibrary(SiteHtml.ROOT_KEY) else root.post { openPlayer(key) }
     }
 
     /** Elimina un video (kind «v») o un file (kind «d») scaricato, dopo conferma, e ricarica la pagina. */
