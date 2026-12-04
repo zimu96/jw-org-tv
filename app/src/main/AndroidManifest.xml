@@ -58,6 +58,9 @@
         <receiver android:name=".HomeInitReceiver" android:exported="true">
             <intent-filter>
                 <action android:name="android.media.tv.action.INITIALIZE_PROGRAMS" />
+                <!-- Dopo un aggiornamento dell'app o un riavvio della TV il lavoro orario riparte da solo -->
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
             </intent-filter>
         </receiver>
 
