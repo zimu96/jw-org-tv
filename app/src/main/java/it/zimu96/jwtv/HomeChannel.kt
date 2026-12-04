@@ -129,7 +129,13 @@ object HomeChannel {
         } catch (t: Throwable) { emptyList() }
         val news = try { fetchWhatsNew() } catch (t: Throwable) { emptyList() }
         // Ordine: argomento del giorno/settimana, ultimi video, novità, poi «In primo piano»
-        val items = (topic + videos + news + grid).distinctBy { it.video ?: it.url }
+        // Niente doppioni: una voce già messa in alto non torna nelle sezioni dopo (stesso indirizzo o stesso titolo)
+        val seenKeys = HashSet<String>()
+        val items = (topic + videos + news + grid).filter { n ->
+            val t = "t:" + n.title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+            val u = n.video?.let { "v:$it" } ?: "u:" + n.url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
+            seenKeys.add(u) and seenKeys.add(t)
+        }
         if (items.isEmpty()) return
         val helper = PreviewChannelHelper(ctx)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
