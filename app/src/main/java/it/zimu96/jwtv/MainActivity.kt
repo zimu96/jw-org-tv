@@ -61,6 +61,7 @@ import kotlin.math.max
 class MainActivity : Activity() {
     companion object {
         const val HOME = "https://www.jw.org/it/"
+        private const val REQ_CARD_PLAYER = 77
 
         /** Dal lettore: dopo il video, mostra la pagina di quel video (chiave). */
         const val EXTRA_SHOW_VIDEO = "showVideo"
@@ -402,15 +403,21 @@ class MainActivity : Activity() {
     // ------------------------------------------------------------------ apertura delle schermate native
 
     /** Apre il lettore nativo per il video [key]: parte subito; con Indietro si vede la pagina del video. */
-    private fun openPlayer(key: String) {
+    private fun openPlayer(key: String, fromCard: Boolean = false) {
         stopMove()
         cursor.hideNow()
         val onItsPage = web.url?.contains("jwtv=video~$key") == true
-        startActivity(
-            Intent(this, PlayerActivity::class.java)
-                .putExtra(PlayerActivity.EXTRA_KEY, key)
-                .putExtra(PlayerActivity.EXTRA_FROM_PAGE, onItsPage)
-        )
+        val i = Intent(this, PlayerActivity::class.java)
+            .putExtra(PlayerActivity.EXTRA_KEY, key)
+            .putExtra(PlayerActivity.EXTRA_FROM_PAGE, onItsPage || fromCard)
+        // Da una scheda del launcher: quando il lettore si chiude (Indietro) si chiude anche l'app e si torna al launcher
+        if (fromCard) startActivityForResult(i, REQ_CARD_PLAYER) else startActivity(i)
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_CARD_PLAYER) finish()
     }
 
     /** Mostra la pagina veloce (stile del sito) di una categoria dei video, della radice o degli scaricati. */
@@ -439,8 +446,8 @@ class MainActivity : Activity() {
         }
         val key = u.lastPathSegment ?: return
         fromCard = true
-        // Prima la pagina del video (come sul sito), poi si preme per guardarlo
-        if (key == "library") openLibrary(SiteHtml.ROOT_KEY) else { clearHistoryAt = SiteHtml.videoUrl(key); web.loadUrl(clearHistoryAt!!) }
+        // Un video (o un audio) toccato nella fila del launcher parte subito; con Indietro si torna al launcher
+        if (key == "library") openLibrary(SiteHtml.ROOT_KEY) else root.post { openPlayer(key, fromCard = true) }
     }
 
     /** Elimina un video (kind «v») o un file (kind «d») scaricato, dopo conferma, e ricarica la pagina. */

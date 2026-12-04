@@ -58,7 +58,7 @@ object HomeChannel {
         try { publish(ctx.applicationContext) } catch (t: Throwable) { /* nessun problema */ }
     }
 
-    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0)
+    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0, val published: String = "", val docId: String? = null)
 
     private fun download(url: String): String? {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -94,8 +94,10 @@ object HomeChannel {
                     ?.replace("assetsnffrgf-a.akamaihd.net", "cms-imgp.jw-cdn.org")?.replace("_xs.jpg", "_lg.jpg")
             }
             if (img != null && !img.startsWith("http")) img = null
+            val docId = Regex("docId-(\\d+)").find(p.take(400))?.groupValues?.get(1)
+                ?: Regex("data-page-id=['\"]mid(\\d+)").find(p)?.groupValues?.get(1)
             val square = Regex("data-img-type=['\"](sqr|sqs)['\"]").containsMatchIn(p)
-            out.add(News(title, abs(href), img, square))
+            out.add(News(title, abs(href), img, square, docId = docId))
             if (out.size >= max) break
         }
         return out
@@ -124,7 +126,8 @@ object HomeChannel {
             val title = clean(t.groupValues[2])
             if (title.isEmpty()) continue
             val img = Regex("class=\"billboard-media-image\"[^>]*background-image:\\s*url\\(([^)]+)\\)").find(block)?.groupValues?.get(1)
-            out.add(News(title, abs(t.groupValues[1]), img?.trim('\'', '"')))
+            val im = img?.trim('\'', '"')
+            out.add(News(title, abs(t.groupValues[1]), im, docId = im?.let { Regex("/img/p/(\\d+)/").find(it)?.groupValues?.get(1) }))
         }
         val g = html.indexOf("homeFeaturedGrid")
         var gEnd = minOf(html.length, g + 30000)
@@ -138,19 +141,43 @@ object HomeChannel {
         return Pair(out, grid)
     }
 
+    private fun norm(t: String) = t.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+
+    /** Se la voce è la pagina di un video del sito (se ne ricava il codice del documento), diventa un video che parte subito. */
+    private fun asVideo(n: News): News {
+        if (n.video != null || n.docId == null || !n.url.contains("video", true)) return n
+        val key = "docid-${n.docId}_1_VIDEO"
+        val v = try { JwApi.videoSync(key) } catch (t: Throwable) { null } ?: return n
+        return n.copy(video = key, seconds = v.seconds, image = n.image ?: v.imageLarge ?: v.image)
+    }
+
     private fun publish(ctx: Context) {
-        val (topic, grid) = try { fetchFeatured() } catch (t: Throwable) { Pair(emptyList<News>(), emptyList<News>()) }
+        val (topic0, grid0) = try { fetchFeatured() } catch (t: Throwable) { Pair(emptyList<News>(), emptyList<News>()) }
         val videos = try {
             JwApi.categoryFresh("LatestVideos")?.media.orEmpty().take(8).map {
-                News(it.title, "", it.image, false, it.lank, it.seconds)
+                News(it.title, "", it.image, false, it.lank, it.seconds, it.published)
             }
         } catch (t: Throwable) { emptyList() }
-        val news = try { fetchWhatsNew() } catch (t: Throwable) { emptyList() }
-        // Ordine: argomento del giorno/settimana (primo riquadro), ultimi video (dal più nuovo), riquadri a rotazione della home (nell'ordine della home), novità, «In primo piano»
-        // Niente doppioni: una voce già messa in alto non torna nelle sezioni dopo (stesso indirizzo o stesso titolo)
+        val news0 = try { fetchWhatsNew() } catch (t: Throwable) { emptyList() }
+        // I video che arrivano da riquadri, novità e «In primo piano» partono subito nel lettore (non aprono la pagina)
+        val topic = topic0.map { asVideo(it) }
+        val news = news0.map { asVideo(it) }
+        val grid = grid0.map { asVideo(it) }
+        // Audio uscito di recente (ultimi 60 giorni); se esiste anche il video con lo stesso titolo si tiene solo il video
+        val videoTitles = (videos + topic + news + grid).filter { it.video != null }.map { norm(it.title) }.toSet()
+        val cutoff = java.time.LocalDate.now().minusDays(60).toString()
+        val audio = try {
+            JwApi.latestAudio(40).filter { it.published.take(10) >= cutoff && norm(it.title) !in videoTitles }.take(6).map {
+                News(it.title, "", it.image, false, it.lank, it.seconds, it.published)
+            }
+        } catch (t: Throwable) { emptyList() }
+        // Video e audio recenti insieme, dal più nuovo a sinistra
+        val recent = (videos + audio).sortedByDescending { it.published }
+        // Ordine: argomento (primo riquadro), video e audio recenti, riquadri a rotazione della home, novità, «In primo piano»
+        // Niente doppioni: una voce già messa in alto non torna nelle sezioni dopo (stesso indirizzo, video o titolo)
         val seenKeys = HashSet<String>()
-        val items = (topic.take(1) + videos + topic.drop(1) + news + grid).filter { n ->
-            val t = "t:" + n.title.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
+        val items = (topic.take(1) + recent + topic.drop(1) + news + grid).filter { n ->
+            val t = "t:" + norm(n.title)
             val u = n.video?.let { "v:$it" } ?: "u:" + n.url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
             seenKeys.add(u) and seenKeys.add(t)
         }
@@ -176,7 +203,7 @@ object HomeChannel {
             val b = PreviewProgram.Builder()
                 .setWeight(1000 - idx)
                 .setChannelId(id)
-                .setType(TvContractCompat.PreviewPrograms.TYPE_CLIP)
+                .setType(if (n.video?.endsWith("_AUDIO") == true) TvContractCompat.PreviewPrograms.TYPE_TRACK else TvContractCompat.PreviewPrograms.TYPE_CLIP)
                 .setTitle(n.title)
                 .setPosterArtAspectRatio(
                     if (n.square) TvContractCompat.PreviewPrograms.ASPECT_RATIO_1_1 else TvContractCompat.PreviewPrograms.ASPECT_RATIO_16_9

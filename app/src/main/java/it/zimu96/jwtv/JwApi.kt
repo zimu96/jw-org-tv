@@ -32,7 +32,7 @@ object JwApi {
     )
 
     /** Una voce di un elenco: un video (chiave del sito, titolo, miniatura, durata in secondi). */
-    data class Media(val lank: String, val title: String, val image: String?, val seconds: Int)
+    data class Media(val lank: String, val title: String, val image: String?, val seconds: Int, val published: String = "")
 
     /** Una sottocategoria (con una miniatura, se c'è). */
     data class Sub(val key: String, val name: String, val image: String?)
@@ -102,9 +102,10 @@ object JwApi {
         for (i in 0 until files.length()) {
             val f = files.optJSONObject(i) ?: continue
             val url = f.optString("progressiveDownloadURL")
-            if (url.isBlank() || !f.optString("mimetype", "video/mp4").startsWith("video")) continue
+            val mime = f.optString("mimetype", "video/mp4")
+            if (url.isBlank() || !(mime.startsWith("video") || mime.startsWith("audio"))) continue
             val h = f.optInt("frameHeight", 0)
-            val label = f.optString("label").ifBlank { if (h > 0) "${h}p" else "Video" }
+            val label = f.optString("label").let { if (it == "null") "" else it }.ifBlank { if (mime.startsWith("audio")) "Audio" else if (h > 0) "${h}p" else "Video" }
             val subs = f.optJSONObject("subtitles")?.optString("url")?.takeIf { it.isNotBlank() }
             out.add(Quality(label, h, url, subs))
         }
@@ -141,6 +142,23 @@ object JwApi {
         return image(o)
     }
 
+    /** Gli ultimi brani audio usciti (dal contenitore «Audio»), dal più recente. Sempre dalla rete. */
+    fun latestAudio(max: Int): List<Media> {
+        val json = try { get("categories/$LINGUA/Audio?detailed=1&clientType=www") } catch (e: Exception) { null } ?: return emptyList()
+        val subs = json.optJSONObject("category")?.optJSONArray("subcategories") ?: return emptyList()
+        val all = ArrayList<Media>()
+        for (i in 0 until subs.length()) {
+            val arr = subs.optJSONObject(i)?.optJSONArray("media") ?: continue
+            for (k in 0 until arr.length()) {
+                val m = arr.optJSONObject(k) ?: continue
+                val lank = m.optString("languageAgnosticNaturalKey")
+                if (!lank.endsWith("_AUDIO")) continue
+                all.add(Media(lank, m.optString("title"), image(m), m.optDouble("duration", 0.0).toInt(), m.optString("firstPublished")))
+            }
+        }
+        return all.distinctBy { it.lank }.sortedByDescending { it.published }.take(max)
+    }
+
     /** Come [fetchVideo] ma aspetta la risposta (da usare fuori dal thread principale). */
     fun videoSync(lank: String): VideoInfo? = try { loadVideo(lank) } catch (e: Exception) { null }
 
@@ -161,7 +179,7 @@ object JwApi {
             val m = arr.optJSONObject(i) ?: continue
             val lank = m.optString("languageAgnosticNaturalKey")
             if (!lank.endsWith("_VIDEO")) continue
-            out.add(Media(lank, m.optString("title"), image(m), m.optDouble("duration", 0.0).toInt()))
+            out.add(Media(lank, m.optString("title"), image(m), m.optDouble("duration", 0.0).toInt(), m.optString("firstPublished")))
         }
         return out
     }
