@@ -111,13 +111,16 @@ class PlayerActivity : Activity() {
         setContentView(root)
         hideSystemBars()
         // Un file scaricato (MP3, MP4...): si riproduce da solo, senza rete e senza pagina del video
-        val filePath = intent.getStringExtra(EXTRA_FILE)
+        // Aperto da una scheda della schermata iniziale: l'indirizzo jwtv://video/<chiave>. In quel caso si ignora
+        // tutto il resto (l'attività è raggiungibile da altre app, un file non deve poter essere indicato da fuori).
+        val link = intent.data?.takeIf { it.scheme == "jwtv" && it.host == "video" }
+        val filePath = if (link == null) intent.getStringExtra(EXTRA_FILE) else null
         if (filePath != null) {
             startFile(java.io.File(filePath), intent.getStringExtra(EXTRA_TITLE) ?: "")
             return
         }
-        key = intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
-        fromPage = intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
+        key = link?.lastPathSegment ?: intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
+        fromPage = link != null || intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
 
         offline = Offline.get(this, key)
         // Se un download di questo video è già in corso, la barra ne segue l'avanzamento

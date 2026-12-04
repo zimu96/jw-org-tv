@@ -51,7 +51,6 @@
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
-                <data android:scheme="jwtv" android:host="video" />
                 <data android:scheme="jwtv" android:host="page" />
             </intent-filter>
         </activity>
@@ -90,11 +89,21 @@
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
 
         <!-- Lettore video nativo: sostituisce quello pesante del sito -->
+        <!-- Una scheda video della schermata iniziale (jwtv://video/<chiave>) apre subito il lettore, senza passare dal sito.
+             Task a parte: con Indietro si torna direttamente alla schermata iniziale. -->
         <activity
             android:name=".PlayerActivity"
-            android:exported="false"
+            android:exported="true"
+            android:taskAffinity=""
             android:screenOrientation="landscape"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale" />
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|density|layoutDirection|locale">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="jwtv" android:host="video" />
+            </intent-filter>
+        </activity>
     </application>
 
 </manifest>

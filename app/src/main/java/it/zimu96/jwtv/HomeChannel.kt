@@ -214,6 +214,8 @@ object HomeChannel {
             helper.publishPreviewProgram(b.build())
         }
         p.edit().putLong("last", System.currentTimeMillis()).apply()
+        // Dati dei video della fila preparati in anticipo (e salvati su disco): toccandone uno, il lettore parte subito
+        for (n in items.take(16)) n.video?.let { try { JwApi.videoSync(it) } catch (t: Throwable) { /* non importante */ } }
     }
 
 

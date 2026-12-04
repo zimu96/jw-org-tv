@@ -86,12 +86,46 @@ object JwApi {
         synchronized(videoCache) {
             videoCache[lank]?.takeIf { System.currentTimeMillis() - it.first < VALIDITA_MS }?.let { return it.second }
         }
-        val v = loadVideoNet(lank) ?: return null
+        // Copia su disco (12 ore): un video toccato nella fila del launcher parte subito, senza aspettare la rete
+        val d = loadVideoDisk(lank)
+        val v = d ?: loadVideoNet(lank) ?: return null
+        if (d == null) saveVideoDisk(lank, v)
         synchronized(videoCache) {
             if (videoCache.size > 40) videoCache.clear()
             videoCache[lank] = System.currentTimeMillis() to v
         }
         return v
+    }
+
+    private fun videoFile(lank: String): File? = dir?.let { File(it, "v_" + lank.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json") }
+
+    private fun saveVideoDisk(lank: String, v: VideoInfo) {
+        try {
+            val q = org.json.JSONArray()
+            v.qualities.forEach { q.put(JSONObject().put("l", it.label).put("h", it.height).put("u", it.url).put("s", it.subs ?: JSONObject.NULL)) }
+            val o = JSONObject().put("t", v.title).put("q", q).put("d", v.description).put("c", v.category ?: JSONObject.NULL)
+                .put("i", v.image ?: JSONObject.NULL).put("L", v.imageLarge ?: JSONObject.NULL).put("n", v.seconds)
+            videoFile(lank)?.writeText(o.toString())
+        } catch (e: Exception) { /* non importante */ }
+    }
+
+    private fun loadVideoDisk(lank: String): VideoInfo? {
+        return try {
+            val f = videoFile(lank) ?: return null
+            if (!f.exists() || System.currentTimeMillis() - f.lastModified() > 12L * 3600 * 1000) return null
+            val o = JSONObject(f.readText())
+            val qa = o.getJSONArray("q")
+            val qs = ArrayList<Quality>()
+            for (i in 0 until qa.length()) {
+                val e = qa.getJSONObject(i)
+                qs.add(Quality(e.getString("l"), e.getInt("h"), e.getString("u"), e.optString("s").takeIf { it.isNotBlank() && it != "null" }))
+            }
+            if (qs.isEmpty()) return null
+            fun s(k: String) = o.optString(k).takeIf { it.isNotBlank() && it != "null" }
+            VideoInfo(o.getString("t"), qs, o.optString("d"), s("c"), s("i"), s("L"), o.optInt("n"))
+        } catch (e: Exception) {
+            null
+        }
     }
 
     private fun loadVideoNet(lank: String): VideoInfo? {
