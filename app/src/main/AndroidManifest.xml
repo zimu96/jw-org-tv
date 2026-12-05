@@ -68,6 +68,9 @@
         <!-- Ogni ora aggiorna la fila nel launcher, anche con l'app chiusa -->
         <service android:name=".HomeRefreshJob" android:exported="false" android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Immagine della scheda dell'argomento, letta dal launcher (solo lettura, un solo file) -->
+        <provider android:name=".TopicImageProvider" android:authorities="it.zimu96.jworgtv.topic" android:exported="true" />
+
         <receiver android:name=".UpdateReceiver" android:exported="false" />
 
         <!-- Immagine ingrandibile -->

@@ -58,7 +58,8 @@ object HomeChannel {
         try { publish(ctx.applicationContext) } catch (t: Throwable) { /* nessun problema */ }
     }
 
-    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0, val published: String = "", val docId: String? = null)
+    private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0, val published: String = "", val docId: String? = null,
+                           val eyebrow: String? = null, val desc: String? = null, val style: String? = null)
 
     private fun download(url: String): String? {
         val c = URL(url).openConnection() as HttpURLConnection
@@ -127,7 +128,14 @@ object HomeChannel {
             if (title.isEmpty()) continue
             val img = Regex("class=\"billboard-media-image\"[^>]*background-image:\\s*url\\(([^)]+)\\)").find(block)?.groupValues?.get(1)
             val im = img?.trim('\'', '"')
-            out.add(News(title, abs(t.groupValues[1]), im, docId = im?.let { Regex("/img/p/(\\d+)/").find(it)?.groupValues?.get(1) }))
+            val eyebrow = Regex("<p class=\"contextTitle[^\"]*\">([\\s\\S]*?)</p>").find(block)?.groupValues?.get(1)?.let { clean(it) }
+            val dStart = block.indexOf("billboardDescription")
+            val dEnd = block.indexOf("class=\"primaryButton", dStart.coerceAtLeast(0))
+            val desc = if (dStart >= 0) clean(block.substring(dStart, if (dEnd > dStart) dEnd else minOf(block.length, dStart + 1200))
+                .substringAfter('>').substringBeforeLast("<a ")) else null
+            val style = Regex("^<div class=\"billboard ([a-z-]+)\"").find(block)?.groupValues?.get(1)
+            out.add(News(title, abs(t.groupValues[1]), im, docId = im?.let { Regex("/img/p/(\\d+)/").find(it)?.groupValues?.get(1) },
+                eyebrow = eyebrow, desc = desc?.takeIf { it.isNotBlank() }, style = style))
         }
         val g = html.indexOf("homeFeaturedGrid")
         var gEnd = minOf(html.length, g + 30000)
@@ -171,6 +179,10 @@ object HomeChannel {
                 News(it.title, "", it.image, false, it.lank, it.seconds, it.published)
             }
         } catch (t: Throwable) { emptyList() }
+        // La scheda dell'argomento è disegnata dall'app: bordo grosso nel colore della foto e stile del riquadro del sito
+        val topicCard = topic.firstOrNull()?.let { t ->
+            t.image?.let { img -> TopicCard.build(ctx, img, t.eyebrow, t.title, t.desc, t.style) }?.let { uri -> t to uri }
+        }
         // Video e audio recenti insieme, dal più nuovo a sinistra
         val recent = (videos + audio).sortedByDescending { it.published }
         // Ordine: argomento (primo riquadro), video e audio recenti, novità, «In primo piano», in fondo i riquadri a rotazione della home
@@ -181,6 +193,8 @@ object HomeChannel {
             val u = n.video?.let { "v:$it" } ?: "u:" + n.url.substringBefore('?').substringBefore('#').trimEnd('/').lowercase()
             seenKeys.add(u) and seenKeys.add(t)
         }
+        // La prima scheda (l'argomento) usa l'immagine disegnata dall'app
+        val finalItems = items.mapIndexed { i, n -> if (i == 0 && topicCard != null && n.url == topicCard.first.url) n.copy(image = topicCard.second.toString(), square = false) else n }
         if (items.isEmpty()) return
         val helper = PreviewChannelHelper(ctx)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -199,7 +213,7 @@ object HomeChannel {
         }
         // Via le schede vecchie, dentro quelle nuove
         ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramsUriForChannel(id), null, null)
-        for ((idx, n) in items.withIndex()) {
+        for ((idx, n) in finalItems.withIndex()) {
             val b = PreviewProgram.Builder()
                 .setWeight(1000 - idx)
                 .setChannelId(id)
