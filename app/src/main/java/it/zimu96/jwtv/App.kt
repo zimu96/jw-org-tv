@@ -14,6 +14,22 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         JwApi.init(this)
+        // Risveglio del dispositivo (schermo acceso o fine del salvaschermo): la fila si aggiorna subito, se l'ultimo
+        // aggiornamento ha più di 10 minuti. Ascolta finché Android tiene viva l'app (all'accensione e a ogni controllo
+        // periodico l'app riparte da sola); senza notifiche né servizi sempre accesi.
+        try {
+            val f = android.content.IntentFilter().apply {
+                addAction(android.content.Intent.ACTION_SCREEN_ON)
+                addAction(android.content.Intent.ACTION_DREAMING_STOPPED)
+            }
+            androidx.core.content.ContextCompat.registerReceiver(this, object : android.content.BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: android.content.Intent) {
+                    HomeChannel.publishLatest(context, gap = 10L * 60 * 1000)
+                }
+            }, f, androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED)
+        } catch (e: Exception) {
+            // non importante
+        }
         val old = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try {

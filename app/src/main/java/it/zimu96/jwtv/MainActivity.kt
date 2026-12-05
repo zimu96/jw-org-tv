@@ -664,6 +664,7 @@ class MainActivity : Activity() {
         l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
         l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
+        l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); HomeChannel.publishLatest(this, force = true); toast("Aggiorno la fila…") })
         l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()

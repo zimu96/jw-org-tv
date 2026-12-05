@@ -36,12 +36,12 @@ object HomeChannel {
      * Pubblica (o aggiorna) la fila. Si chiama a ogni apertura dell'app (al massimo ogni 15 minuti) e subito dopo un
      * aggiornamento dell'app; da sola ogni ora ci pensa [HomeRefreshJob], senza aprire l'app. In sottofondo.
      */
-    fun publishLatest(ctx: Context, force: Boolean = false) {
+    fun publishLatest(ctx: Context, force: Boolean = false, gap: Long = MIN_GAP) {
         val app = ctx.applicationContext
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val ver = try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (t: Throwable) { "" }
         val newVersion = p.getString("ver", "") != ver
-        if (!force && !newVersion && System.currentTimeMillis() - p.getLong("last", 0L) < MIN_GAP) return
+        if (!force && !newVersion && System.currentTimeMillis() - p.getLong("last", 0L) < gap) return
         Thread {
             try {
                 publish(app)
@@ -280,7 +280,7 @@ class HomeInitReceiver : BroadcastReceiver() {
     }
 }
 
-/** Lavoro periodico del sistema: ogni mezz'ora (con la rete) aggiorna la fila nel launcher anche se l'app è chiusa. */
+/** Lavoro periodico del sistema: ogni 15 minuti (il minimo permesso da Android, con la rete) aggiorna la fila nel launcher anche se l'app è chiusa. */
 class HomeRefreshJob : android.app.job.JobService() {
     override fun onStartJob(params: android.app.job.JobParameters): Boolean {
         Thread {
@@ -293,15 +293,16 @@ class HomeRefreshJob : android.app.job.JobService() {
     override fun onStopJob(params: android.app.job.JobParameters) = true
 
     companion object {
-        private const val ID = 4711
+        private const val ID = 4712
 
         fun schedule(ctx: Context) {
             try {
                 val js = ctx.getSystemService(Context.JOB_SCHEDULER_SERVICE) as android.app.job.JobScheduler
+                js.cancel(4711) // il vecchio lavoro (ogni mezz'ora) delle versioni precedenti
                 if (js.getPendingJob(ID) != null) return
                 js.schedule(
                     android.app.job.JobInfo.Builder(ID, android.content.ComponentName(ctx, HomeRefreshJob::class.java))
-                        .setPeriodic(30L * 60 * 1000)
+                        .setPeriodic(15L * 60 * 1000)
                         .setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
                         .setPersisted(true)
                         .build()

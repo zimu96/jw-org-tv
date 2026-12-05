@@ -8,6 +8,10 @@ on:
         description: "Pubblica l'APK nelle Releases (versione nuova per tutti)"
         type: boolean
         default: false
+      numero:
+        description: "Numero di versione da usare (vuoto = il numero della compilazione). Serve a rifare la stessa versione."
+        type: string
+        default: ""
 
 # Due compilazioni ravvicinate: vale solo l'ultima
 concurrency:
@@ -51,6 +55,7 @@ jobs:
       - name: Build APK
         env:
           ISESU_KEYSTORE_PASSWORD: ${{ secrets.ISESU_KEYSTORE_PASSWORD }}
+          JWTV_BUILD_NUMBER: ${{ inputs.numero }}
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Rename APK
@@ -67,7 +72,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && inputs.pubblica
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: 1.0.${{ github.run_number }}
+          VERSION: 1.0.${{ inputs.numero || github.run_number }}
         run: |
           cp jw-org-tv.apk "JW-ORG-TV-$VERSION.apk"
           cat > note.md <<EOT
@@ -79,6 +84,8 @@ jobs:
           Download \`JW-ORG-TV-$VERSION.apk\` below and install it on your TV (Android 10 or later),
           for example with the Downloader app or adb. It installs over a previous version.
           EOT
+          # Stessa versione rifatta: la release vecchia con lo stesso numero si sostituisce
+          gh release delete "v$VERSION" --cleanup-tag -y 2>/dev/null || true
           gh release create "v$VERSION" "JW-ORG-TV-$VERSION.apk" \
             --title "JW-ORG-TV $VERSION" --notes-file note.md --target "$GITHUB_SHA" --latest
 

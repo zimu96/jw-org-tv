@@ -4,7 +4,8 @@ plugins {
 }
 
 // Numero di versione: su GitHub Actions cresce a ogni compilazione, così ogni APK nuovo si installa sopra il vecchio
-val buildNumber = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+// JWTV_BUILD_NUMBER (se indicato nella compilazione a mano) fissa il numero: serve a rifare la stessa versione
+val buildNumber = System.getenv("JWTV_BUILD_NUMBER")?.toIntOrNull() ?: System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
 
 // Chiave di firma fissa (dai secret di GitHub): con la stessa chiave Android permette di aggiornare l'app
 val keystorePath: String? = System.getenv("ISESU_KEYSTORE")
