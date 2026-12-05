@@ -17,6 +17,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
@@ -63,6 +64,8 @@ class PlayerActivity : Activity() {
 
     private lateinit var root: FrameLayout
     private lateinit var surface: SurfaceView
+    /** Copertina per l'audio: così non resta uno schermo nero. */
+    private lateinit var cover: ImageView
     private lateinit var subtitles: SubtitleView
     private lateinit var spinner: ProgressBar
     private lateinit var controls: LinearLayout
@@ -160,6 +163,11 @@ class PlayerActivity : Activity() {
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         surface = SurfaceView(this)
         root.addView(surface, FrameLayout.LayoutParams(-1, -1))
+        cover = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            visibility = View.GONE
+        }
+        root.addView(cover, FrameLayout.LayoutParams(-1, -1))
 
         subtitles = SubtitleView(this).apply {
             setUserDefaultStyle()
@@ -267,8 +275,19 @@ class PlayerActivity : Activity() {
 
     // ------------------------------------------------------------------ riproduzione
 
+    /** Un brano audio non ha immagine in movimento: si mostra la miniatura (la stessa della fila nel launcher). */
+    private fun showCover(url: String?) {
+        if (url == null) return
+        cover.visibility = View.VISIBLE
+        Thread {
+            val bmp = try { ImageLoader.fetchBitmap(url, 1280) } catch (t: Throwable) { null }
+            if (bmp != null) runOnUiThread { if (!isFinishing && !isDestroyed) cover.setImageBitmap(bmp) }
+        }.start()
+    }
+
     private fun startOnline(v: JwApi.VideoInfo) {
         info = v
+        if (v.qualities.first().label == "Audio") showCover(v.imageLarge ?: v.image)
         title = v.title
         // La risoluzione più alta offerta dal sito per questo video
         current = v.qualities.first()
@@ -280,6 +299,7 @@ class PlayerActivity : Activity() {
     }
 
     private fun startLocal(o: Offline.Item) {
+        if (key.endsWith("_AUDIO")) showCover(o.image)
         title = o.title
         playingLocal = true
         current = null

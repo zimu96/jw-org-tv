@@ -2,7 +2,10 @@ package it.zimu96.jwtv
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Rect
 import android.net.Uri
 import android.text.Html
 import java.net.HttpURLConnection
@@ -158,6 +161,19 @@ object HomeChannel {
         return Pair(out, grid)
     }
 
+    /** Il logo della fila accanto al titolo: quadrato (l'icona dell'app) e non il banner orizzontale. */
+    private fun squareLogo(ctx: Context): Bitmap = try {
+        val size = 320
+        val out = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(ctx.getColor(R.color.ic_launcher_background))
+        val fg = BitmapFactory.decodeResource(ctx.resources, R.drawable.ic_launcher_foreground)
+        c.drawBitmap(fg, null, Rect(0, 0, size, size), null)
+        out
+    } catch (t: Throwable) {
+        BitmapFactory.decodeResource(ctx.resources, R.drawable.banner)
+    }
+
     private fun norm(t: String) = t.lowercase().replace(Regex("[^\\p{L}\\p{N}]+"), "")
 
     /** Se la voce è la pagina di un video del sito (se ne ricava il codice del documento), diventa un video che parte subito. */
@@ -209,7 +225,7 @@ object HomeChannel {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         var id = p.getLong("channel", -1L)
         if (id == -1L) {
-            val logo = BitmapFactory.decodeResource(ctx.resources, R.drawable.banner)
+            val logo = squareLogo(ctx)
             val channel = PreviewChannel.Builder()
                 .setDisplayName("JW.ORG: in primo piano e novità")
                 .setDescription("Le novità del sito jw.org")
@@ -219,6 +235,15 @@ object HomeChannel {
             // Il primo canale di un'app è «predefinito»: compare senza chiedere conferma
             id = helper.publishDefaultChannel(channel)
             p.edit().putLong("channel", id).apply()
+        }
+        // Logo quadrato anche per la fila già creata dalle versioni precedenti (una volta sola)
+        if (p.getInt("logo", 0) < 2) {
+            try {
+                ctx.contentResolver.openOutputStream(TvContractCompat.buildChannelLogoUri(id))?.use { squareLogo(ctx).compress(Bitmap.CompressFormat.PNG, 100, it) }
+                p.edit().putInt("logo", 2).apply()
+            } catch (t: Throwable) {
+                // non importante: resta il logo di prima
+            }
         }
         // Via le schede vecchie, dentro quelle nuove
         ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramsUriForChannel(id), null, null)
