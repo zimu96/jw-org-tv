@@ -35,6 +35,9 @@ object TopicCard {
     private const val H = 540
     private const val BORDER = 26f
 
+    /** Perché l'ultima scheda non è stata disegnata (per la diagnosi nel menu); null = tutto bene. */
+    @Volatile var lastError: String? = null
+
     private fun file(ctx: Context) = File(ctx.filesDir, "topic.png")
 
     private fun download(url: String): Bitmap? {
@@ -86,7 +89,8 @@ object TopicCard {
     /** Disegna la scheda e la salva; restituisce l'indirizzo da dare al launcher, o null se qualcosa non va. */
     fun build(ctx: Context, imageUrl: String, eyebrow: String?, title: String, desc: String?, style: String?): Uri? {
         return try {
-            val photo = download(imageUrl) ?: return null
+            lastError = null
+            val photo = download(imageUrl) ?: run { lastError = "foto non scaricata"; return null }
             val color = dominant(photo)
             val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
             val c = Canvas(out)
@@ -151,6 +155,7 @@ object TopicCard {
             // il numero in fondo cambia con il contenuto: così il launcher non tiene l'immagine vecchia
             Uri.parse("content://$AUTH/topic.png?v=" + (imageUrl + title + (desc ?: "")).hashCode().toUInt())
         } catch (t: Throwable) {
+            lastError = t.toString() + " @ " + (t.stackTrace.firstOrNull()?.toString() ?: "")
             null
         }
     }

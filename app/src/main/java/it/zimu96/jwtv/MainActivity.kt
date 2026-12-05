@@ -665,12 +665,42 @@ class MainActivity : Activity() {
         l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); HomeChannel.publishLatest(this, force = true); toast("Aggiorno la fila…") })
+        l.addView(item("Stato della fila (diagnosi)") { hideMenu(); showFilaStatus() })
         l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
         l.addView(arrowItem)
         l.addView(item("Esci") { finishAffinity() })
         return l
+    }
+
+    /** Diagnosi della fila nel launcher: la scheda dell'argomento come l'ha disegnata l'app e cosa è successo all'ultimo aggiornamento. */
+    private fun showFilaStatus() {
+        val d = resources.displayMetrics.density
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.rgb(24, 24, 28))
+            val pad = (24 * d).toInt()
+            setPadding(pad, pad, pad, pad)
+        }
+        val f = java.io.File(filesDir, "topic.png")
+        if (f.exists()) {
+            val bmp = android.graphics.BitmapFactory.decodeFile(f.path)
+            if (bmp != null) col.addView(android.widget.ImageView(this).apply {
+                setImageBitmap(bmp)
+                layoutParams = LinearLayout.LayoutParams((520 * d).toInt(), (292 * d).toInt()).apply { bottomMargin = (16 * d).toInt() }
+            })
+        }
+        col.addView(TextView(this).apply {
+            text = HomeChannel.status(this@MainActivity)
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams((520 * d).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
+        })
+        dlg.setContentView(col)
+        dlg.show()
     }
 
     private fun updateArrowItem() {

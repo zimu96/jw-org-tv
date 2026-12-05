@@ -29,6 +29,14 @@ object HomeChannel {
     private const val PREFS = "home"
     private const val MIN_GAP = 15L * 60 * 1000
 
+    /** Cosa è successo all'ultimo aggiornamento della fila (per la voce «Stato della fila» del menu). */
+    fun status(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString("status", "Nessun aggiornamento ancora.") ?: ""
+
+    private fun setStatus(ctx: Context, s: String) {
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("status", s).apply()
+    }
+
     /** L'indirizzo che apre un video dalla schermata iniziale. */
     fun linkFor(key: String): Uri = Uri.parse("jwtv://video/$key")
 
@@ -47,6 +55,7 @@ object HomeChannel {
                 publish(app)
                 p.edit().putString("ver", ver).apply()
             } catch (t: Throwable) {
+                setStatus(app, "Errore nell'aggiornamento: $t")
                 // la TV non supporta i canali, o non si può scrivere: nessun problema
             }
         }.start()
@@ -55,7 +64,7 @@ object HomeChannel {
 
     /** Come [publishLatest] ma aspetta la fine (per il lavoro periodico, che è già in un altro thread). */
     fun publishNow(ctx: Context) {
-        try { publish(ctx.applicationContext) } catch (t: Throwable) { /* nessun problema */ }
+        try { publish(ctx.applicationContext) } catch (t: Throwable) { setStatus(ctx.applicationContext, "Errore nell'aggiornamento: $t") }
     }
 
     private data class News(val title: String, val url: String, val image: String?, val square: Boolean = false, val video: String? = null, val seconds: Int = 0, val published: String = "", val docId: String? = null,
@@ -228,6 +237,12 @@ object HomeChannel {
             helper.publishPreviewProgram(b.build())
         }
         p.edit().putLong("last", System.currentTimeMillis()).apply()
+        val hhmm = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(java.util.Date())
+        setStatus(ctx, "Ultimo aggiornamento: $hhmm\n" +
+            "Schede pubblicate: ${finalItems.size} (riquadri ${topic.size}, video ${videos.size}, audio ${audio.size}, novità ${news.size}, in primo piano ${grid.size})\n" +
+            "Argomento: ${topic.firstOrNull()?.title ?: "non trovato"}" + (topic.firstOrNull()?.let { " [rubrica: ${it.eyebrow ?: "-"}, stile: ${it.style ?: "-"}]" } ?: "") + "\n" +
+            "Scheda disegnata: " + (if (topicCard != null) "sì" else "NO — " + (TopicCard.lastError ?: "nessuna foto del riquadro")) + "\n" +
+            "Immagine per il launcher: " + (topicCard?.second?.toString() ?: "foto originale"))
         // Dati dei video della fila preparati in anticipo (e salvati su disco): toccandone uno, il lettore parte subito
         for (n in items.take(16)) n.video?.let { try { JwApi.videoSync(it) } catch (t: Throwable) { /* non importante */ } }
     }
