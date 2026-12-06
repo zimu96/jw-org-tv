@@ -65,6 +65,7 @@ class MainActivity : Activity() {
 
         /** Dal lettore: dopo il video, mostra la pagina di quel video (chiave). */
         const val EXTRA_SHOW_VIDEO = "showVideo"
+        const val EXTRA_FROM_CARD = "fromCard"
     }
 
     private lateinit var root: FrameLayout
@@ -266,7 +267,13 @@ class MainActivity : Activity() {
         HomeChannel.publishLatest(this)
         val startKey = intent?.data?.takeIf { it.scheme == "jwtv" && it.host == "video" }?.lastPathSegment
         val startPage = intent?.data?.takeIf { it.scheme == "jwtv" && it.host == "page" }?.getQueryParameter("u")
-        if (startKey == null && startPage == null) web.loadUrl(HOME) // da una scheda del launcher parte direttamente quella pagina
+        val showKey = intent?.getStringExtra(EXTRA_SHOW_VIDEO)
+        if (showKey != null) {
+            // Dopo un video aperto dal launcher: la pagina di quel video con i correlati; Indietro da lì torna al launcher
+            fromCard = intent.getBooleanExtra(EXTRA_FROM_CARD, false)
+            clearHistoryAt = SiteHtml.videoUrl(showKey)
+            web.loadUrl(clearHistoryAt!!)
+        } else if (startKey == null && startPage == null) web.loadUrl(HOME) // da una scheda del launcher parte direttamente quella pagina
         web.requestFocus()
         updatePill()
         // Aperta da una scheda della schermata iniziale (jwtv://video/<chiave>)
@@ -429,7 +436,13 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getStringExtra(EXTRA_SHOW_VIDEO)?.let { web.loadUrl(SiteHtml.videoUrl(it)) }
+        intent.getStringExtra(EXTRA_SHOW_VIDEO)?.let {
+            if (intent.getBooleanExtra(EXTRA_FROM_CARD, false)) {
+                fromCard = true
+                clearHistoryAt = SiteHtml.videoUrl(it) // la storia riparte da questa pagina: un Indietro e si torna al launcher
+            }
+            web.loadUrl(SiteHtml.videoUrl(it))
+        }
         handleLink(intent)
     }
 

@@ -53,6 +53,7 @@ class PlayerActivity : Activity() {
     companion object {
         const val EXTRA_KEY = "key"
         const val EXTRA_FROM_PAGE = "fromPage"
+        const val EXTRA_FROM_CARD = "fromCard"
 
         /** Per riprodurre un file scaricato (MP3, MP4...): percorso del file e titolo. */
         const val EXTRA_FILE = "file"
@@ -84,6 +85,8 @@ class PlayerActivity : Activity() {
 
     private var key = ""
     private var fromPage = false
+    /** Aperto da una scheda del launcher: con Indietro si vede la pagina del video, poi un altro Indietro torna al launcher. */
+    private var fromCard = false
     private var player: ExoPlayer? = null
     private var info: JwApi.VideoInfo? = null
     private var current: JwApi.Quality? = null
@@ -123,7 +126,8 @@ class PlayerActivity : Activity() {
             return
         }
         key = link?.lastPathSegment ?: intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
-        fromPage = link != null || intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
+        fromCard = link != null
+        fromPage = intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
 
         offline = Offline.get(this, key)
         // Se un download di questo video è già in corso, la barra ne segue l'avanzamento
@@ -613,12 +617,14 @@ class PlayerActivity : Activity() {
     private fun leave(forcePage: Boolean = false) {
         if (leaving) return
         leaving = true
-        if (!fromPage && !fileMode) {
+        // Un audio dalla scheda del launcher: con Indietro si torna direttamente al launcher
+        if (!fromPage && !fileMode && !(fromCard && key.endsWith("_AUDIO"))) {
             // La pagina di quel video (in stile sito) si apre nella schermata principale
             startActivity(
                 Intent(this, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
                     .putExtra(MainActivity.EXTRA_SHOW_VIDEO, key)
+                    .putExtra(MainActivity.EXTRA_FROM_CARD, fromCard)
             )
         }
         finish()
