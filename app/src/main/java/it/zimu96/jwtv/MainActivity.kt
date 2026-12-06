@@ -271,6 +271,7 @@ class MainActivity : Activity() {
         if (showKey != null) {
             // Dopo un video aperto dal launcher: la pagina di quel video con i correlati; Indietro da lì torna al launcher
             fromCard = intent.getBooleanExtra(EXTRA_FROM_CARD, false)
+            cardVideoFlow = fromCard
             clearHistoryAt = SiteHtml.videoUrl(showKey)
             web.loadUrl(clearHistoryAt!!)
         } else if (startKey == null && startPage == null) web.loadUrl(HOME) // da una scheda del launcher parte direttamente quella pagina
@@ -348,6 +349,11 @@ class MainActivity : Activity() {
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                // Dopo un video dal launcher, navigando in sezioni del sito non collegate la regola salta: si torna alla home per l'uscita
+                if (cardVideoFlow && clearHistoryAt == null && url != null && !SiteHtml.isOurs(url)) {
+                    cardVideoFlow = false
+                    fromCard = false
+                }
                 showBar()
                 view.evaluateJavascript(Intercept.SCRIPT, null)
             }
@@ -439,6 +445,7 @@ class MainActivity : Activity() {
         intent.getStringExtra(EXTRA_SHOW_VIDEO)?.let {
             if (intent.getBooleanExtra(EXTRA_FROM_CARD, false)) {
                 fromCard = true
+                cardVideoFlow = true
                 clearHistoryAt = SiteHtml.videoUrl(it) // la storia riparte da questa pagina: un Indietro e si torna al launcher
             }
             web.loadUrl(SiteHtml.videoUrl(it))
@@ -454,7 +461,7 @@ class MainActivity : Activity() {
         if (u.host == "page") {
             val target = u.getQueryParameter("u") ?: return
             // Solo pagine di jw.org
-            if (target.startsWith("https://www.jw.org/")) { fromCard = true; clearHistoryAt = target; web.loadUrl(target) }
+            if (target.startsWith("https://www.jw.org/")) { fromCard = true; cardVideoFlow = false; clearHistoryAt = target; web.loadUrl(target) }
             return
         }
         val key = u.lastPathSegment ?: return
@@ -683,7 +690,7 @@ class MainActivity : Activity() {
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
         l.addView(arrowItem)
-        l.addView(item("Esci") { finishAffinity() })
+        l.addView(item("Esci") { hideMenu(); askExit() })
         return l
     }
 
@@ -891,11 +898,13 @@ class MainActivity : Activity() {
 
     /** Aperta da una scheda del launcher: con Indietro dalla prima pagina si torna al launcher. */
     private var fromCard = false
+    /** La pagina di partenza è quella di un video aperto dal launcher: se si naviga altrove nel sito la regola «un Indietro e compare l'uscita» non vale più. */
+    private var cardVideoFlow = false
     private var clearHistoryAt: String? = null
 
     private fun handleBack() {
         when {
-            fromCard && !web.canGoBack() -> finish()
+            fromCard && !web.canGoBack() -> askExit()
             menu.visibility == View.VISIBLE -> hideMenu()
             customView != null -> closeCustomView()
             isHome(web.url) -> askExit()
