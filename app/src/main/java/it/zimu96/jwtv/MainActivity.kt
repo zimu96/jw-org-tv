@@ -261,6 +261,7 @@ class MainActivity : Activity() {
         JwApi.prefetch()
         SiteHtml.warm(this)
         // Ogni apertura: se su GitHub c'è una versione più nuova chiede se aggiornare
+        zoomPct = prefsUi().getInt("zoom", 100).coerceIn(50, 300)
         Updater.cleanup(this)
         root.postDelayed({ Updater.check(this) }, 2500)
         // La fila «Ultime novità» nella schermata iniziale della TV (in sottofondo, al massimo ogni 6 ore)
@@ -348,7 +349,12 @@ class MainActivity : Activity() {
                 return null
             }
 
+            override fun onPageCommitVisible(view: WebView, url: String?) {
+                applicaZoom()
+            }
+
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                applicaZoom()
                 // Dopo un video dal launcher, navigando in sezioni del sito non collegate la regola salta: si torna alla home per l'uscita
                 if (cardVideoFlow && clearHistoryAt == null && url != null && !SiteHtml.isOurs(url)) {
                     cardVideoFlow = false
@@ -359,6 +365,7 @@ class MainActivity : Activity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
+                applicaZoom()
                 clearHistoryAt?.let { if (url != null && url.startsWith(it.trimEnd('/'))) { view.clearHistory(); clearHistoryAt = null } }
                 view.evaluateJavascript(Intercept.SCRIPT, null)
                 persistCookies(url)
@@ -680,6 +687,7 @@ class MainActivity : Activity() {
             }
             setOnClickListener { action() }
         }
+        l.addView(item("Zoom della pagina (+ / −)") { hideMenu(); showZoomDialog() })
         l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
         l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
         l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
@@ -725,6 +733,94 @@ class MainActivity : Activity() {
 
     private fun updateArrowItem() {
         arrowItem.text = if (arrowOn) "Freccia: accesa" else "Freccia: spenta (si naviga con i tasti)"
+    }
+
+    /** Zoom di tutta la pagina (testo, immagini, tutto), come Ctrl + / Ctrl − in un browser da PC */
+    private fun applicaZoom() {
+        val z = if (zoomPct == 100) "" else (zoomPct / 100f).toString()
+        web.evaluateJavascript("document.documentElement.style.zoom='$z'", null)
+    }
+
+    private fun cambiaZoom(passo: Int) {
+        zoomPct = if (passo == 0) 100 else (zoomPct + passo).coerceIn(50, 300)
+        prefsUi().edit().putInt("zoom", zoomPct).apply()
+        applicaZoom()
+    }
+
+    /**
+     * Finestra dello zoom: Su = ingrandisce, Giù = riduce (si può tenere premuto); Sinistra/Destra scorrono i tre
+     * tasti «−», «Normale», «+» e il centro li preme; Indietro chiude. Lo zoom scelto resta salvato.
+     */
+    private fun showZoomDialog() {
+        stopMove()
+        cursor.hideNow()
+        val d = resources.displayMetrics.density
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        dlg.window?.setDimAmount(0.45f)
+        val valore = TextView(this).apply {
+            textSize = 44f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+        }
+        fun aggiorna() { valore.text = "$zoomPct%" }
+        aggiorna()
+        fun tasto(testo: String, azione: () -> Unit) = TextView(this).apply {
+            text = testo
+            textSize = 26f
+            setTextColor(Color.WHITE)
+            gravity = Gravity.CENTER
+            minWidth = (110 * d).toInt()
+            setPadding((22 * d).toInt(), (14 * d).toInt(), (22 * d).toInt(), (14 * d).toInt())
+            isFocusable = true
+            isClickable = true
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+                    setColor(getColor(R.color.barra_blu)); cornerRadius = 10 * d
+                })
+                addState(intArrayOf(), GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = 10 * d })
+            }
+            setOnClickListener { azione(); aggiorna() }
+        }
+        val riga = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            val m = (6 * d).toInt()
+            addView(tasto("−") { cambiaZoom(-10) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, 0, m, 0) })
+            addView(tasto("Normale") { cambiaZoom(0) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, 0, m, 0) })
+            addView(tasto("+") { cambiaZoom(10) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, 0, m, 0) })
+        }
+        val aiuto = TextView(this).apply {
+            text = "Su: ingrandisci · Giù: riduci · Indietro: chiudi\nLo zoom resta anche se chiudi l'app."
+            textSize = 16f
+            setTextColor(0xFFBBBBBB.toInt())
+            gravity = Gravity.CENTER
+        }
+        val col = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            background = GradientDrawable().apply { setColor(0xF01E1E22.toInt()); cornerRadius = 16 * d }
+            val p = (28 * d).toInt()
+            setPadding(p, p, p, p)
+            addView(TextView(this@MainActivity).apply {
+                text = "Zoom della pagina"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            })
+            addView(valore, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, (10 * d).toInt(), 0, (14 * d).toInt()) })
+            addView(riga)
+            addView(aiuto, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, (16 * d).toInt(), 0, 0) })
+        }
+        dlg.setContentView(col)
+        dlg.setOnKeyListener { _, code, ev ->
+            if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
+            when (code) {
+                KeyEvent.KEYCODE_DPAD_UP -> { cambiaZoom(10); aggiorna(); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { cambiaZoom(-10); aggiorna(); true }
+                else -> false
+            }
+        }
+        dlg.show()
+        (riga.getChildAt(1) as View).requestFocus()
     }
 
     private fun showMenu() {
@@ -898,6 +994,10 @@ class MainActivity : Activity() {
 
     /** Aperta da una scheda del launcher: con Indietro dalla prima pagina si torna al launcher. */
     private var fromCard = false
+
+    /** Zoom della pagina in percento, come quello di un browser da PC (50..300): resta anche chiudendo l'app */
+    private var zoomPct = 100
+    private fun prefsUi() = getSharedPreferences("jwtv_ui", MODE_PRIVATE)
     /** La pagina di partenza è quella di un video aperto dal launcher: se si naviga altrove nel sito la regola «un Indietro e compare l'uscita» non vale più. */
     private var cardVideoFlow = false
     private var clearHistoryAt: String? = null
