@@ -741,15 +741,9 @@ class MainActivity : Activity() {
         web.evaluateJavascript("document.documentElement.style.zoom='$z'", null)
     }
 
-    private fun cambiaZoom(passo: Int) {
-        zoomPct = if (passo == 0) 100 else (zoomPct + passo).coerceIn(50, 300)
-        prefsUi().edit().putInt("zoom", zoomPct).apply()
-        applicaZoom()
-    }
-
     /**
-     * Finestra dello zoom: Su = ingrandisce, Giù = riduce (si può tenere premuto); Sinistra/Destra scorrono i tre
-     * tasti «−», «Normale», «+» e il centro li preme; Indietro chiude. Lo zoom scelto resta salvato.
+     * Finestra dello zoom, piccola, con uno slider: Sinistra/Destra spostano lo zoom (10% a ogni pressione, anche tenendo
+     * premuto), Su/Giù fanno lo stesso, il centro torna al 100%, Indietro chiude. Lo zoom scelto resta salvato.
      */
     private fun showZoomDialog() {
         stopMove()
@@ -758,69 +752,73 @@ class MainActivity : Activity() {
         val dlg = Dialog(this)
         dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
         dlg.window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-        dlg.window?.setDimAmount(0.45f)
+        dlg.window?.setDimAmount(0.35f)
         val valore = TextView(this).apply {
-            textSize = 44f
+            textSize = 28f
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
         }
-        fun aggiorna() { valore.text = "$zoomPct%" }
-        aggiorna()
-        fun tasto(testo: String, azione: () -> Unit) = TextView(this).apply {
-            text = testo
-            textSize = 26f
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
-            minWidth = (110 * d).toInt()
-            setPadding((22 * d).toInt(), (14 * d).toInt(), (22 * d).toInt(), (14 * d).toInt())
+        val slider = android.widget.SeekBar(this).apply {
+            max = 25 // 50%..300% a passi del 10%
+            keyProgressIncrement = 1
+            progress = ((zoomPct - 50) / 10).coerceIn(0, 25)
+            progressTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.barra_blu))
+            thumbTintList = android.content.res.ColorStateList.valueOf(Color.WHITE)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0x66FFFFFF)
             isFocusable = true
-            isClickable = true
-            background = StateListDrawable().apply {
-                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
-                    setColor(getColor(R.color.barra_blu)); cornerRadius = 10 * d
-                })
-                addState(intArrayOf(), GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = 10 * d })
+        }
+        fun mostra() { valore.text = "Zoom $zoomPct%" }
+        mostra()
+        slider.setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: android.widget.SeekBar, p: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                zoomPct = 50 + p * 10
+                prefsUi().edit().putInt("zoom", zoomPct).apply()
+                applicaZoom()
+                mostra()
             }
-            setOnClickListener { azione(); aggiorna() }
-        }
-        val riga = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            val m = (6 * d).toInt()
-            addView(tasto("−") { cambiaZoom(-10) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, 0, m, 0) })
-            addView(tasto("Normale") { cambiaZoom(0) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, 0, m, 0) })
-            addView(tasto("+") { cambiaZoom(10) }, LinearLayout.LayoutParams(-2, -2).apply { setMargins(m, 0, m, 0) })
-        }
+            override fun onStartTrackingTouch(sb: android.widget.SeekBar) {}
+            override fun onStopTrackingTouch(sb: android.widget.SeekBar) {}
+        })
         val aiuto = TextView(this).apply {
-            text = "Su: ingrandisci · Giù: riduci · Indietro: chiudi\nLo zoom resta anche se chiudi l'app."
-            textSize = 16f
+            text = "◀ ▶  cambia  ·  Centro: normale  ·  Indietro: chiudi"
+            textSize = 13f
             setTextColor(0xFFBBBBBB.toInt())
             gravity = Gravity.CENTER
         }
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            background = GradientDrawable().apply { setColor(0xF01E1E22.toInt()); cornerRadius = 16 * d }
-            val p = (28 * d).toInt()
-            setPadding(p, p, p, p)
-            addView(TextView(this@MainActivity).apply {
-                text = "Zoom della pagina"; textSize = 22f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
-            })
-            addView(valore, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, (10 * d).toInt(), 0, (14 * d).toInt()) })
-            addView(riga)
-            addView(aiuto, LinearLayout.LayoutParams(-2, -2).apply { setMargins(0, (16 * d).toInt(), 0, 0) })
+            background = GradientDrawable().apply { setColor(0xF01E1E22.toInt()); cornerRadius = 14 * d }
+            val p = (18 * d).toInt()
+            setPadding(p, (14 * d).toInt(), p, (14 * d).toInt())
+            addView(valore)
+            addView(slider, LinearLayout.LayoutParams(-1, -2).apply { setMargins(0, (10 * d).toInt(), 0, (8 * d).toInt()) })
+            addView(aiuto)
         }
         dlg.setContentView(col)
         dlg.setOnKeyListener { _, code, ev ->
             if (ev.action != KeyEvent.ACTION_DOWN) return@setOnKeyListener false
             when (code) {
-                KeyEvent.KEYCODE_DPAD_UP -> { cambiaZoom(10); aggiorna(); true }
-                KeyEvent.KEYCODE_DPAD_DOWN -> { cambiaZoom(-10); aggiorna(); true }
+                KeyEvent.KEYCODE_DPAD_UP -> { slider.progress = (slider.progress + 1).coerceAtMost(25); true }
+                KeyEvent.KEYCODE_DPAD_DOWN -> { slider.progress = (slider.progress - 1).coerceAtLeast(0); true }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { slider.progress = 5; true }
                 else -> false
+            }.also { gestito ->
+                // Su/Giù/Centro non passano dall'ascoltatore dello slider: si aggiorna a mano
+                if (gestito) {
+                    zoomPct = 50 + slider.progress * 10
+                    prefsUi().edit().putInt("zoom", zoomPct).apply()
+                    applicaZoom()
+                    mostra()
+                }
             }
         }
         dlg.show()
-        (riga.getChildAt(1) as View).requestFocus()
+        // Larghezza contenuta: la metà dello schermo al massimo, così non esce dai bordi
+        val schermo = resources.displayMetrics.widthPixels
+        dlg.window?.setLayout(minOf((420 * d).toInt(), schermo / 2), android.view.WindowManager.LayoutParams.WRAP_CONTENT)
+        slider.requestFocus()
     }
 
     private fun showMenu() {
