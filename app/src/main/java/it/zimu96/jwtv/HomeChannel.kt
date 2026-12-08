@@ -98,7 +98,11 @@ object HomeChannel {
      * Pubblica (o aggiorna) la fila. Si chiama a ogni apertura dell'app (al massimo ogni 15 minuti) e subito dopo un
      * aggiornamento dell'app; da sola ogni ora ci pensa [HomeRefreshJob], senza aprire l'app. In sottofondo.
      */
-    fun publishLatest(ctx: Context, force: Boolean = false, gap: Long = MIN_GAP) {
+    /**
+     * [fatto]: solo per «Aggiorna la fila» premuto a mano — riceve il riassunto da mostrare quando ha finito.
+     * Gli aggiornamenti automatici non lo passano e restano silenziosi.
+     */
+    fun publishLatest(ctx: Context, force: Boolean = false, gap: Long = MIN_GAP, fatto: ((String) -> Unit)? = null) {
         val app = ctx.applicationContext
         val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val ver = try { app.packageManager.getPackageInfo(app.packageName, 0).versionName ?: "" } catch (t: Throwable) { "" }
@@ -106,10 +110,12 @@ object HomeChannel {
         if (!force && !newVersion && System.currentTimeMillis() - p.getLong("last", 0L) < gap) return
         Thread {
             try {
-                publish(app)
+                val esito = publish(app, forzaLauncher = fatto != null)
                 p.edit().putString("ver", ver).apply()
+                fatto?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { f(esito) } }
             } catch (t: Throwable) {
                 setStatus(app, "Errore nell'aggiornamento: $t")
+                fatto?.let { f -> android.os.Handler(android.os.Looper.getMainLooper()).post { f("La fila non si è aggiornata: ${t.message ?: t.javaClass.simpleName}") } }
                 // la TV non supporta i canali, o non si può scrivere: nessun problema
             }
         }.start()
@@ -235,7 +241,7 @@ object HomeChannel {
         return n.copy(video = key, seconds = v.seconds, image = n.image ?: v.imageLarge ?: v.image)
     }
 
-    private fun publish(ctx: Context, rifatta: String? = null) {
+    private fun publish(ctx: Context, rifatta: String? = null, forzaLauncher: Boolean = false): String {
         val (topic0, grid0) = try { fetchFeatured() } catch (t: Throwable) { Pair(emptyList<News>(), emptyList<News>()) }
         val videos = try {
             JwApi.categoryFresh("LatestVideos")?.media.orEmpty().take(8).map {
@@ -271,7 +277,7 @@ object HomeChannel {
         }
         // La prima scheda (l'argomento) usa l'immagine disegnata dall'app
         val finalItems = items.mapIndexed { i, n -> if (i == 0 && topicCard != null && n.url == topicCard.first.url) n.copy(image = topicCard.second.toString(), square = false) else n }
-        if (items.isEmpty()) return
+        if (items.isEmpty()) return "Dal sito non è arrivato niente: la fila resta com'era"
         val helper = PreviewChannelHelper(ctx)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         var id = p.getLong("channel", -1L)
@@ -392,11 +398,13 @@ object HomeChannel {
         if (problema != null && rifatta == null) {
             runCatching { ctx.contentResolver.delete(TvContractCompat.buildChannelUri(id), null, null) }
             p.edit().remove("channel").remove("logo").apply()
-            publish(ctx, problema)
-            return
+            return publish(ctx, problema, forzaLauncher)
         }
         if (problema != null) passi += "anche dopo averla rifatta: $problema"
         p.edit().putLong("last", System.currentTimeMillis()).apply()
+        // Se qualcosa è cambiato (o l'aggiornamento è stato chiesto a mano) si avvisa il sistema che il canale è
+        // cambiato: molti launcher lo usano per ridisegnare subito la fila invece di aspettare il loro giro.
+        if (aggiunte + cancellate > 0 || forzaLauncher) spingiLauncher(ctx, id, passi)
         val hhmm = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(java.util.Date())
         setStatus(ctx, "Ultimo aggiornamento: $hhmm\n" +
             "Schede pubblicate: ${finalItems.size} (riquadri ${topic.size}, video ${videos.size}, audio ${audio.size}, novità ${news.size}, in primo piano ${grid.size})\n" +
@@ -407,6 +415,22 @@ object HomeChannel {
             "— Nel sistema adesso —\n" + nelSistema(ctx, id, finalItems.size))
         // Dati dei video della fila preparati in anticipo (e salvati su disco): toccandone uno, il lettore parte subito
         for (n in items.take(16)) n.video?.let { try { JwApi.videoSync(it) } catch (t: Throwable) { /* non importante */ } }
+        return if (aggiunte + cancellate > 0) "Fila aggiornata: $aggiunte nuove, $cancellate tolte"
+        else "Fila già aggiornata: niente di nuovo sul sito"
+    }
+
+    /** Segnale al launcher: il canale ha un numero di versione nuovo e il sistema avvisa chi guarda canali e schede */
+    private fun spingiLauncher(ctx: Context, id: Long, passi: MutableList<String>) {
+        try {
+            val v = android.content.ContentValues().apply {
+                put(TvContractCompat.Channels.COLUMN_VERSION_NUMBER, (System.currentTimeMillis() / 1000).toInt())
+            }
+            ctx.contentResolver.update(TvContractCompat.buildChannelUri(id), v, null, null)
+        } catch (t: Throwable) { passi += "segnale al launcher (canale): $t" }
+        for (u in listOf(TvContractCompat.buildChannelUri(id), TvContractCompat.Channels.CONTENT_URI, TvContractCompat.PreviewPrograms.CONTENT_URI)) {
+            try { ctx.contentResolver.notifyChange(u, null) } catch (t: Throwable) { passi += "segnale al launcher: $t" }
+        }
+        passi += "segnale al launcher inviato"
     }
 
 
