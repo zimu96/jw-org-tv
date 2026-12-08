@@ -250,7 +250,9 @@ object TopicCard {
             file(ctx).outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
             out.recycle(); photo.recycle()
             // il numero in fondo cambia con il contenuto (anche con lo stile): il launcher non tiene l'immagine vecchia
-            Uri.parse("content://$AUTH/topic.png?v=" + (imageUrl + title + (desc ?: "") + (style ?: "")).hashCode().toUInt())
+            // Un nome di file nuovo per ogni disegno diverso: nessuna memoria del launcher la scambia per quella vecchia
+            // (il fornitore restituisce sempre l'immagine di adesso, qualunque sia il nome)
+            Uri.parse("content://$AUTH/topic-" + (imageUrl + title + (desc ?: "") + (style ?: "")).hashCode().toUInt() + ".png")
         } catch (t: Throwable) {
             lastError = t.toString() + " @ " + (t.stackTrace.firstOrNull()?.toString() ?: "")
             null

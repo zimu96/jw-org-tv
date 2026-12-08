@@ -319,7 +319,8 @@ object HomeChannel {
         // Prima si cancellava tutto il canale in un colpo e il risultato non veniva controllato: se il sistema non
         // cancellava, le schede vecchie restavano davanti a quelle nuove e la fila sembrava ferma.
         fun chiaveDi(n: News) = n.video ?: n.url
-        val esistenti = ArrayList<Triple<Long, String?, Long>>()
+        class Esistente(val pid: Long, val chiave: String?, val canale: Long, val immagine: String?, val titolo: String?)
+        val esistenti = ArrayList<Esistente>()
         try {
             ctx.contentResolver.query(
                 TvContractCompat.PreviewPrograms.CONTENT_URI,
@@ -327,21 +328,34 @@ object HomeChannel {
                     TvContractCompat.PreviewPrograms._ID,
                     TvContractCompat.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID,
                     TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,
+                    TvContractCompat.PreviewPrograms.COLUMN_POSTER_ART_URI,
+                    TvContractCompat.PreviewPrograms.COLUMN_TITLE,
                 ),
                 null, null, null,
             )?.use { c ->
-                while (c.moveToNext()) esistenti += Triple(c.getLong(0), if (c.isNull(1)) null else c.getString(1), c.getLong(2))
+                while (c.moveToNext()) esistenti += Esistente(
+                    c.getLong(0), if (c.isNull(1)) null else c.getString(1), c.getLong(2),
+                    if (c.isNull(3)) null else c.getString(3), if (c.isNull(4)) null else c.getString(4),
+                )
             }
         } catch (t: Throwable) { passi += "lettura schede: $t" }
-        val nuove = finalItems.map { chiaveDi(it) }.toSet()
+        val perChiave = finalItems.associateBy { chiaveDi(it) }
         val usate = HashMap<String, Long>()
         var cancellate = 0
         var aggiornate = 0
         var aggiunte = 0
-        for ((pid, k, cid) in esistenti) {
-            if (cid == id && k != null && k in nuove && k !in usate) {
-                usate[k] = pid
+        var cambiate = 0
+        for (e in esistenti) {
+            val k = e.chiave
+            val n = k?.let { perChiave[it] }
+            // Si tiene (e si aggiorna) solo se immagine e titolo sono gli stessi: se sono cambiati la scheda si toglie
+            // e se ne mette una nuova, perché il launcher tiene in memoria l'immagine di una scheda e non la ricarica.
+            val uguale = n != null && e.immagine == n.image && e.titolo == n.title
+            if (e.canale == id && k != null && n != null && k !in usate && uguale) {
+                usate[k] = e.pid
             } else {
+                if (n != null && !uguale) cambiate++
+                val pid = e.pid
                 try {
                     cancellate += ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramUri(pid), null, null)
                 } catch (t: Throwable) { passi += "cancellazione scheda $pid: $t" }
@@ -371,7 +385,7 @@ object HomeChannel {
                 }
             } catch (t: Throwable) { passi += "scheda «${n.title.take(30)}»: $t" }
         }
-        passi.add(0, "schede: $aggiunte aggiunte, $aggiornate aggiornate, $cancellate tolte (prima ce n'erano ${esistenti.size})")
+        passi.add(0, "schede: $aggiunte aggiunte, $aggiornate aggiornate, $cancellate tolte (prima ce n'erano ${esistenti.size}; $cambiate rifatte perché cambiate)")
         // Controllo: si rilegge dal sistema quello che c'è davvero nella fila. Se non è quello atteso (schede vecchie
         // rimaste, numero diverso, primi titoli diversi) si toglie il canale e lo si rifà subito, da solo, una volta.
         val problema = confronta(ctx, id, finalItems.map { it.title })
