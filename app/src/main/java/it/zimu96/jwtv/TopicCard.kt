@@ -86,79 +86,183 @@ object TopicCard {
         }
     }
 
+    /**
+     * Lo stile del riquadro del sito, scomposto: il sito ne ha 19, sempre «forma-tono-lato»
+     * (es. angle-dark-left, xGradient-light-left, box-dark-bottom, transparent-light-center, noImage-center).
+     * Valori presi dal suo foglio di stile: fondo scuro rgba(41,41,41,.9) con testo bianco, fondo chiaro
+     * rgba(241,241,241,.9) con testo #121212, ombra del testo nel colore del fondo.
+     */
+    private class Stile(style: String?) {
+        val parti = (style ?: "angle-dark-left").split('-')
+        val forma: String = parti.getOrNull(0)?.lowercase().let {
+            when {
+                it == null -> "angle"
+                it.startsWith("angle") -> "angle"
+                it.startsWith("xgradient") -> "xgradient"
+                it.startsWith("ygradient") -> "ygradient"
+                it.startsWith("box") -> "box"
+                it.startsWith("transparent") -> "transparent"
+                it.startsWith("noimage") -> "noimage"
+                // stile nuovo che non conosco: dal lato capisco almeno se va in basso o di fianco
+                style?.contains("bottom") == true -> "box"
+                else -> "xgradient"
+            }
+        }
+        val chiaro = style?.contains("light") == true
+        val lato: String = when {
+            style?.contains("right") == true -> "right"
+            style?.contains("center") == true -> "center"
+            style?.contains("bottom") == true || forma == "box" || forma == "ygradient" -> "bottom"
+            else -> "left"
+        }
+        val fondo = if (chiaro) Color.argb(230, 241, 241, 241) else Color.argb(230, 41, 41, 41)
+        val trasparente = if (chiaro) Color.argb(0, 241, 241, 241) else Color.argb(0, 41, 41, 41)
+        val inchiostro = if (chiaro) Color.rgb(0x12, 0x12, 0x12) else Color.WHITE
+        val ombra = if (chiaro) Color.argb(230, 241, 241, 241) else Color.argb(230, 41, 41, 41)
+    }
+
     /** Disegna la scheda e la salva; restituisce l'indirizzo da dare al launcher, o null se qualcosa non va. */
     fun build(ctx: Context, imageUrl: String, eyebrow: String?, title: String, desc: String?, style: String?): Uri? {
         return try {
             lastError = null
             val photo = download(imageUrl) ?: run { lastError = "foto non scaricata"; return null }
             val color = dominant(photo)
+            val st = Stile(style)
             val out = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888)
             val c = Canvas(out)
             val p = Paint(Paint.ANTI_ALIAS_FLAG)
             val outer = RectF(0f, 0f, W.toFloat(), H.toFloat())
             val inner = RectF(BORDER, BORDER, W - BORDER, H - BORDER)
-            // Bordo grosso nel colore della foto
-            p.color = color
+            // Bordo grosso nel colore della foto, con una luce leggera in alto (più vivo, meno piatto)
+            p.shader = android.graphics.LinearGradient(
+                0f, 0f, 0f, H.toFloat(), lighten(color, 0.18f), color, android.graphics.Shader.TileMode.CLAMP,
+            )
             c.drawRoundRect(outer, 30f, 30f, p)
-            // Dentro: foto, pannello semitrasparente, testo
+            p.shader = null
             val clip = Path().apply { addRoundRect(inner, 16f, 16f, Path.Direction.CW) }
             c.save()
             c.clipPath(clip)
-            // foto ritagliata a tutto campo (centro)
-            val k = maxOf(inner.width() / photo.width, inner.height() / photo.height)
-            val pw = photo.width * k
-            val ph = photo.height * k
-            c.drawBitmap(photo, null, RectF(inner.centerX() - pw / 2, inner.centerY() - ph / 2, inner.centerX() + pw / 2, inner.centerY() + ph / 2), p)
-            val iw = inner.width(); val ih = inner.height()
-            val panel = Paint(Paint.ANTI_ALIAS_FLAG)
-            val tp = TextPaint(Paint.ANTI_ALIAS_FLAG)
-            val left = style?.contains("light") != true
-            panel.color = if (style?.contains("light") == true) Color.argb(205, 245, 245, 245) else Color.argb(165, 10, 10, 14)
-            val ink = if (style?.contains("light") == true) Color.rgb(20, 20, 20) else Color.WHITE
-            var tx: Float; var ty: Float; var tw: Int; var maxH: Float
-            if (style?.contains("angle") == true || style == null) {
-                // «angle-dark-left»: pannello a sinistra, bordo obliquo
-                val path = Path().apply {
-                    moveTo(inner.left, inner.top); lineTo(inner.left + iw * 0.62f, inner.top)
-                    lineTo(inner.left + iw * 0.50f, inner.bottom); lineTo(inner.left, inner.bottom); close()
-                }
-                c.drawPath(path, panel)
-                tx = inner.left + iw * 0.05f; tw = (iw * 0.46f).toInt(); ty = inner.top + ih * 0.10f; maxH = ih * 0.80f
+            val iw = inner.width()
+            val ih = inner.height()
+            if (st.forma == "noimage") {
+                p.color = st.fondo or (0xFF shl 24)
+                c.drawRect(inner, p)
             } else {
-                // «box-…-bottom»: fascia in basso
-                val bh = ih * 0.46f
-                c.drawRect(inner.left, inner.bottom - bh, inner.right, inner.bottom, panel)
-                tx = inner.left + iw * 0.05f; tw = (iw * 0.90f).toInt(); ty = inner.bottom - bh + ih * 0.04f; maxH = bh - ih * 0.06f
+                val k = maxOf(iw / photo.width, ih / photo.height)
+                val pw = photo.width * k
+                val ph = photo.height * k
+                c.drawBitmap(photo, null, RectF(inner.centerX() - pw / 2, inner.centerY() - ph / 2, inner.centerX() + pw / 2, inner.centerY() + ph / 2), p)
             }
-            var used = 0f
-            if (!eyebrow.isNullOrBlank()) {
-                tp.color = ink; tp.typeface = Typeface.DEFAULT
-                val l = fit(eyebrow, tp, tw, 1, 30f, 20f)
-                c.save(); c.translate(tx, ty); l.draw(c); c.restore()
-                used += l.height + 10f
+            val destra = st.lato == "right"
+            val panel = Paint(Paint.ANTI_ALIAS_FLAG)
+            when (st.forma) {
+                "angle" -> {
+                    // linear-gradient(103deg, fondo 48%, trasparente 48%): bordo obliquo, 13° rispetto alla verticale
+                    panel.color = st.fondo
+                    val centro = iw * 0.48f
+                    val d = ih * 0.115f
+                    val path = Path()
+                    if (!destra) {
+                        path.moveTo(inner.left, inner.top); path.lineTo(inner.left + centro + d, inner.top)
+                        path.lineTo(inner.left + centro - d, inner.bottom); path.lineTo(inner.left, inner.bottom)
+                    } else {
+                        path.moveTo(inner.right, inner.top); path.lineTo(inner.right - centro + d, inner.top)
+                        path.lineTo(inner.right - centro - d, inner.bottom); path.lineTo(inner.right, inner.bottom)
+                    }
+                    path.close()
+                    c.drawPath(path, panel)
+                }
+                "xgradient" -> {
+                    // linear-gradient(to right, fondo, trasparente 75%)
+                    val x0 = if (destra) inner.right else inner.left
+                    val x1 = if (destra) inner.right - iw * 0.75f else inner.left + iw * 0.75f
+                    panel.shader = android.graphics.LinearGradient(x0, 0f, x1, 0f, st.fondo, st.trasparente, android.graphics.Shader.TileMode.CLAMP)
+                    c.drawRect(inner, panel)
+                }
+                "ygradient" -> {
+                    panel.shader = android.graphics.LinearGradient(0f, inner.bottom, 0f, inner.bottom - ih * 0.7f, st.fondo, st.trasparente, android.graphics.Shader.TileMode.CLAMP)
+                    c.drawRect(inner, panel)
+                }
+                "box" -> {
+                    panel.color = st.fondo
+                    c.drawRect(inner.left, inner.bottom - ih * 0.44f, inner.right, inner.bottom, panel)
+                }
+                else -> {} // transparent / noimage: niente fondo, il testo ha la sua ombra
             }
-            tp.color = ink; tp.typeface = Typeface.DEFAULT_BOLD
-            val tl = fit(title, tp, tw, 3, 72f, 36f)
-            c.save(); c.translate(tx, ty + used); tl.draw(c); c.restore()
-            used += tl.height + 14f
-            // sottotitolo solo se ci sta senza rimpicciolire il resto
-            if (!desc.isNullOrBlank() && used + 44f < maxH) {
-                tp.typeface = Typeface.DEFAULT
-                val dl = fit(desc, tp, tw, 2, 34f, 26f)
-                if (used + dl.height <= maxH) {
-                    c.save(); c.translate(tx, ty + used); dl.draw(c); c.restore()
+
+            // Testo: rubrica, una lineetta nel colore della foto, titolo grande, sottotitolo se ci sta
+            val inBasso = st.lato == "bottom"
+            val alCentro = st.lato == "center"
+            val tw = when {
+                inBasso -> (iw * 0.88f).toInt()
+                alCentro -> (iw * 0.72f).toInt()
+                else -> (iw * 0.44f).toInt()
+            }
+            val altezzaMax = if (inBasso) ih * 0.40f else ih * 0.82f
+            val allinea = if (alCentro) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
+            fun paint(size: Float, bold: Boolean) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+                textSize = size
+                color = st.inchiostro
+                typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+                setShadowLayer(3f, 1.5f, 1.5f, st.ombra)
+            }
+            fun layout(t: String, tp: TextPaint, righe: Int, da: Float, a: Float): StaticLayout {
+                var size = da
+                while (true) {
+                    tp.textSize = size
+                    val l = StaticLayout.Builder.obtain(t, 0, t.length, tp, tw).setAlignment(allinea).setMaxLines(righe)
+                        .setEllipsize(android.text.TextUtils.TruncateAt.END).build()
+                    val piena = StaticLayout.Builder.obtain(t, 0, t.length, tp, tw).setAlignment(allinea).build()
+                    if (piena.lineCount <= righe || size <= a) return l
+                    size -= 2f
                 }
             }
+            val sopra = eyebrow?.takeIf { it.isNotBlank() }?.let { layout(it.uppercase(), paint(26f, false), 1, 26f, 20f) }
+            val tit = layout(title, paint(70f, true), 3, 70f, 36f)
+            var sotto = desc?.takeIf { it.isNotBlank() }?.let { layout(it, paint(32f, false), 2, 32f, 24f) }
+            val linea = 10f + 6f + 12f // spazio + lineetta + spazio
+            var tot = (sopra?.height ?: 0) + (if (sopra != null) 8f else 0f) + linea + tit.height
+            if (sotto != null && tot + 14f + sotto.height > altezzaMax) sotto = null
+            if (sotto != null) tot += 14f + sotto.height
+            val tx = when {
+                alCentro -> inner.centerX() - tw / 2f
+                destra -> inner.right - iw * 0.05f - tw
+                else -> inner.left + iw * 0.05f
+            }
+            var y = when {
+                inBasso -> inner.bottom - ih * 0.44f + (ih * 0.44f - tot) / 2f
+                else -> inner.top + (ih - tot) / 2f
+            }
+            fun disegna(l: StaticLayout) {
+                c.save(); c.translate(tx, y); l.draw(c); c.restore()
+                y += l.height
+            }
+            sopra?.let { disegna(it); y += 8f }
+            // lineetta nel colore della foto (lo stesso del bordo): lega la scritta alla cornice
+            y += 10f
+            val lx = if (alCentro) inner.centerX() - 40f else if (destra) tx + tw - 80f else tx
+            p.color = color
+            c.drawRoundRect(RectF(lx, y, lx + 80f, y + 6f), 3f, 3f, p)
+            y += 6f + 12f
+            disegna(tit)
+            sotto?.let { y += 14f; disegna(it) }
             c.restore()
             file(ctx).outputStream().use { out.compress(Bitmap.CompressFormat.PNG, 100, it) }
             out.recycle(); photo.recycle()
-            // il numero in fondo cambia con il contenuto: così il launcher non tiene l'immagine vecchia
-            Uri.parse("content://$AUTH/topic.png?v=" + (imageUrl + title + (desc ?: "")).hashCode().toUInt())
+            // il numero in fondo cambia con il contenuto (anche con lo stile): il launcher non tiene l'immagine vecchia
+            Uri.parse("content://$AUTH/topic.png?v=" + (imageUrl + title + (desc ?: "") + (style ?: "")).hashCode().toUInt())
         } catch (t: Throwable) {
             lastError = t.toString() + " @ " + (t.stackTrace.firstOrNull()?.toString() ?: "")
             null
         }
     }
+
+    /** Il colore un po' più chiaro (per la luce in alto del bordo) */
+    private fun lighten(c: Int, f: Float): Int = Color.rgb(
+        (Color.red(c) + (255 - Color.red(c)) * f).toInt(),
+        (Color.green(c) + (255 - Color.green(c)) * f).toInt(),
+        (Color.blue(c) + (255 - Color.blue(c)) * f).toInt(),
+    )
 
     /** Il file della scheda per il launcher (se esiste). */
     internal fun open(ctx: Context): ParcelFileDescriptor? {
