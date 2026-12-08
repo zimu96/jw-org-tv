@@ -202,7 +202,7 @@ object TopicCard {
             val allinea = if (alCentro) Layout.Alignment.ALIGN_CENTER else Layout.Alignment.ALIGN_NORMAL
             fun paint(size: Float, bold: Boolean) = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
                 textSize = size
-                color = st.inchiostro
+                this.color = st.inchiostro
                 typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
                 setShadowLayer(3f, 1.5f, 1.5f, st.ombra)
             }
