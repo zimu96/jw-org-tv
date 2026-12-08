@@ -196,7 +196,7 @@ object HomeChannel {
             val dEnd = block.indexOf("class=\"primaryButton", dStart.coerceAtLeast(0))
             val desc = if (dStart >= 0) clean(block.substring(dStart, if (dEnd > dStart) dEnd else minOf(block.length, dStart + 1200))
                 .substringAfter('>').substringBeforeLast("<a ")) else null
-            val style = Regex("^<div class=\"billboard ([a-z-]+)\"").find(block)?.groupValues?.get(1)
+            val style = Regex("^<div class=\"billboard ([A-Za-z-]+)\"").find(block)?.groupValues?.get(1)
             out.add(News(title, abs(t.groupValues[1]), im, docId = im?.let { Regex("/img/p/(\\d+)/").find(it)?.groupValues?.get(1) },
                 eyebrow = eyebrow, desc = desc?.takeIf { it.isNotBlank() }, style = style))
         }

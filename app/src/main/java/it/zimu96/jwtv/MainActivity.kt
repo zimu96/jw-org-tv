@@ -729,8 +729,19 @@ class MainActivity : Activity() {
             setTextColor(Color.WHITE)
             layoutParams = LinearLayout.LayoutParams((520 * d).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT)
         })
-        dlg.setContentView(col)
+        // Testo lungo: la finestra scorre con Su/Giù del telecomando, così non resta niente tagliato
+        val scorre = android.widget.ScrollView(this).apply {
+            isFocusable = true
+            isVerticalScrollBarEnabled = true
+            addView(col)
+        }
+        dlg.setContentView(scorre)
         dlg.show()
+        dlg.window?.setLayout(
+            android.view.WindowManager.LayoutParams.WRAP_CONTENT,
+            (resources.displayMetrics.heightPixels * 0.9f).toInt(),
+        )
+        scorre.requestFocus()
     }
 
     private fun updateArrowItem() {
