@@ -303,8 +303,10 @@ class MainActivity : Activity() {
             mediaPlaybackRequiresUserGesture = true
             loadWithOverviewMode = true
             useWideViewPort = true
-            setSupportZoom(false)
+            // Lo zoom lo decide l'app (finestra Zoom): niente gesti né pulsanti, ma la scala del viewport va rispettata
+            setSupportZoom(true)
             builtInZoomControls = false
+            displayZoomControls = false
             allowFileAccess = false
             allowContentAccess = false
             cacheMode = WebSettings.LOAD_DEFAULT
@@ -694,6 +696,17 @@ class MainActivity : Activity() {
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); HomeChannel.publishLatest(this, force = true); toast("Aggiorno la fila…") })
         l.addView(item("Stato della fila (diagnosi)") { hideMenu(); showFilaStatus() })
+        l.addView(item("Ricrea la fila da zero") {
+            hideMenu()
+            Panel.confirm(
+                this, "Ricreare la fila?",
+                "La fila nella schermata iniziale viene tolta e rifatta con i contenuti di adesso. In Projectivy potrebbe servire riattivarla.",
+                "Ricrea", "Annulla",
+            ) {
+                HomeChannel.ricrea(this)
+                toast("Ricreo la fila…")
+            }
+        })
         l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
@@ -737,8 +750,17 @@ class MainActivity : Activity() {
 
     /** Zoom di tutta la pagina (testo, immagini, tutto), come Ctrl + / Ctrl − in un browser da PC */
     private fun applicaZoom() {
-        val z = if (zoomPct == 100) "" else (zoomPct / 100f).toString()
-        web.evaluateJavascript("document.documentElement.style.zoom='$z'", null)
+        // Come lo zoom di un browser da PC: la pagina si impagina più stretta (il sito si riadatta) e viene ingrandita
+        // per riempire lo schermo. Così tutto è più grande ma niente esce dai bordi. A 100% torna il viewport del sito.
+        val z = zoomPct / 100f
+        val js = "(function(z){var d=document;var m=d.querySelector('meta[name=viewport]');" +
+            "if(!m){m=d.createElement('meta');m.name='viewport';(d.head||d.documentElement).appendChild(m);}" +
+            "if(!m.hasAttribute('data-jwtv-orig'))m.setAttribute('data-jwtv-orig',m.getAttribute('content')||'');" +
+            "d.documentElement.style.zoom='';" +
+            "if(z==1){m.setAttribute('content',m.getAttribute('data-jwtv-orig')||'width=device-width, initial-scale=1');return;}" +
+            "var w=Math.round(screen.width/z);" +
+            "m.setAttribute('content','width='+w+', initial-scale='+z+', minimum-scale='+z+', maximum-scale='+z);})($z)"
+        web.evaluateJavascript(js, null)
     }
 
     /**

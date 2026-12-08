@@ -40,6 +40,53 @@ object HomeChannel {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("status", s).apply()
     }
 
+    /** Quello che c'è davvero nel sistema: canali dell'app e schede del canale, con i primi titoli in ordine. */
+    private fun nelSistema(ctx: Context, id: Long, attese: Int): String = try {
+        var canali = 0
+        ctx.contentResolver.query(TvContractCompat.Channels.CONTENT_URI, arrayOf(TvContractCompat.Channels._ID), null, null, null)
+            ?.use { c -> canali = c.count }
+        val titoli = ArrayList<Pair<Int, String>>()
+        var altrove = 0
+        ctx.contentResolver.query(
+            TvContractCompat.PreviewPrograms.CONTENT_URI,
+            arrayOf(
+                TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,
+                TvContractCompat.PreviewPrograms.COLUMN_WEIGHT,
+                TvContractCompat.PreviewPrograms.COLUMN_TITLE,
+            ),
+            null, null, null,
+        )?.use { c ->
+            while (c.moveToNext()) {
+                if (c.getLong(0) == id) titoli += c.getInt(1) to (c.getString(2) ?: "") else altrove++
+            }
+        }
+        val primi = titoli.sortedByDescending { it.first }.take(6).joinToString("\n") { "  · " + it.second.take(45) }
+        "Canali dell'app: $canali (in uso: $id)\n" +
+            "Schede nella fila: ${titoli.size} (attese $attese)" + (if (altrove > 0) " · $altrove in altri canali" else "") + "\n" +
+            "Prime schede nel sistema:\n$primi"
+    } catch (t: Throwable) {
+        "Non riesco a leggere il sistema: $t"
+    }
+
+    /**
+     * «Ricrea la fila da zero»: toglie il canale e lo ricrea con le schede di adesso. Da usare solo se il sistema è
+     * giusto ma il launcher continua a mostrare la fila vecchia (in Projectivy potrebbe servire riattivarla).
+     */
+    fun ricrea(ctx: Context) {
+        val app = ctx.applicationContext
+        Thread {
+            try {
+                val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                val id = p.getLong("channel", -1L)
+                if (id != -1L) runCatching { app.contentResolver.delete(TvContractCompat.buildChannelUri(id), null, null) }
+                p.edit().remove("channel").remove("logo").apply()
+                publish(app)
+            } catch (t: Throwable) {
+                setStatus(app, "Errore nel ricreare la fila: $t")
+            }
+        }.start()
+    }
+
     /** L'indirizzo che apre un video dalla schermata iniziale. */
     fun linkFor(key: String): Uri = Uri.parse("jwtv://video/$key")
 
@@ -224,6 +271,23 @@ object HomeChannel {
         val helper = PreviewChannelHelper(ctx)
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         var id = p.getLong("channel", -1L)
+        val passi = ArrayList<String>()
+        // Canali dell'app che ci sono davvero nel sistema: quello salvato deve esistere, gli altri sono residui
+        val canali = ArrayList<Long>()
+        try {
+            ctx.contentResolver.query(TvContractCompat.Channels.CONTENT_URI, arrayOf(TvContractCompat.Channels._ID), null, null, null)
+                ?.use { c -> while (c.moveToNext()) canali += c.getLong(0) }
+        } catch (t: Throwable) { passi += "lettura canali: $t" }
+        if (id != -1L && canali.isNotEmpty() && id !in canali) {
+            passi += "il canale salvato non c'era più: lo ricreo"
+            id = -1L
+        }
+        for (cid in canali) if (cid != id && id != -1L) {
+            try {
+                ctx.contentResolver.delete(TvContractCompat.buildChannelUri(cid), null, null)
+                passi += "tolto un canale vecchio ($cid)"
+            } catch (t: Throwable) { passi += "canale vecchio $cid: $t" }
+        }
         if (id == -1L) {
             val logo = squareLogo(ctx)
             val channel = PreviewChannel.Builder()
@@ -233,8 +297,9 @@ object HomeChannel {
                 .setLogo(logo)
                 .build()
             // Il primo canale di un'app è «predefinito»: compare senza chiedere conferma
-            id = helper.publishDefaultChannel(channel)
-            p.edit().putLong("channel", id).apply()
+            id = try { helper.publishDefaultChannel(channel) } catch (t: Throwable) { helper.publishChannel(channel) }
+            p.edit().putLong("channel", id).putInt("logo", 2).apply()
+            passi += "canale creato ($id)"
         }
         // Logo quadrato anche per la fila già creata dalle versioni precedenti (una volta sola)
         if (p.getInt("logo", 0) < 2) {
@@ -245,12 +310,43 @@ object HomeChannel {
                 // non importante: resta il logo di prima
             }
         }
-        // Via le schede vecchie, dentro quelle nuove
-        ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramsUriForChannel(id), null, null)
+        // Schede già nel sistema (tutte quelle dell'app): si aggiornano quelle che restano, si tolgono una per una le altre.
+        // Prima si cancellava tutto il canale in un colpo e il risultato non veniva controllato: se il sistema non
+        // cancellava, le schede vecchie restavano davanti a quelle nuove e la fila sembrava ferma.
+        fun chiaveDi(n: News) = n.video ?: n.url
+        val esistenti = ArrayList<Triple<Long, String?, Long>>()
+        try {
+            ctx.contentResolver.query(
+                TvContractCompat.PreviewPrograms.CONTENT_URI,
+                arrayOf(
+                    TvContractCompat.PreviewPrograms._ID,
+                    TvContractCompat.PreviewPrograms.COLUMN_INTERNAL_PROVIDER_ID,
+                    TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,
+                ),
+                null, null, null,
+            )?.use { c ->
+                while (c.moveToNext()) esistenti += Triple(c.getLong(0), if (c.isNull(1)) null else c.getString(1), c.getLong(2))
+            }
+        } catch (t: Throwable) { passi += "lettura schede: $t" }
+        val nuove = finalItems.map { chiaveDi(it) }.toSet()
+        val usate = HashMap<String, Long>()
+        var cancellate = 0
+        var aggiornate = 0
+        var aggiunte = 0
+        for ((pid, k, cid) in esistenti) {
+            if (cid == id && k != null && k in nuove && k !in usate) {
+                usate[k] = pid
+            } else {
+                try {
+                    cancellate += ctx.contentResolver.delete(TvContractCompat.buildPreviewProgramUri(pid), null, null)
+                } catch (t: Throwable) { passi += "cancellazione scheda $pid: $t" }
+            }
+        }
         for ((idx, n) in finalItems.withIndex()) {
             val b = PreviewProgram.Builder()
                 .setWeight(1000 - idx)
                 .setChannelId(id)
+                .setInternalProviderId(chiaveDi(n))
                 .setType(if (n.video?.endsWith("_AUDIO") == true) TvContractCompat.PreviewPrograms.TYPE_TRACK else TvContractCompat.PreviewPrograms.TYPE_CLIP)
                 .setTitle(n.title)
                 .setPosterArtAspectRatio(
@@ -259,15 +355,27 @@ object HomeChannel {
                 .setIntentUri(if (n.video != null) linkFor(n.video) else Uri.parse("jwtv://page?u=" + Uri.encode(n.url)))
             if (n.video != null && n.seconds > 0) b.setDurationMillis(n.seconds * 1000)
             n.image?.let { b.setPosterArtUri(Uri.parse(it)) }
-            helper.publishPreviewProgram(b.build())
+            val pid = usate[chiaveDi(n)]
+            try {
+                if (pid != null) {
+                    helper.updatePreviewProgram(pid, b.build())
+                    aggiornate++
+                } else {
+                    helper.publishPreviewProgram(b.build())
+                    aggiunte++
+                }
+            } catch (t: Throwable) { passi += "scheda «${n.title.take(30)}»: $t" }
         }
+        passi.add(0, "schede: $aggiunte aggiunte, $aggiornate aggiornate, $cancellate tolte (prima ce n'erano ${esistenti.size})")
         p.edit().putLong("last", System.currentTimeMillis()).apply()
         val hhmm = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(java.util.Date())
         setStatus(ctx, "Ultimo aggiornamento: $hhmm\n" +
             "Schede pubblicate: ${finalItems.size} (riquadri ${topic.size}, video ${videos.size}, audio ${audio.size}, novità ${news.size}, in primo piano ${grid.size})\n" +
             "Argomento: ${topic.firstOrNull()?.title ?: "non trovato"}" + (topic.firstOrNull()?.let { " [rubrica: ${it.eyebrow ?: "-"}, stile: ${it.style ?: "-"}]" } ?: "") + "\n" +
             "Scheda disegnata: " + (if (topicCard != null) "sì" else "NO — " + (TopicCard.lastError ?: "nessuna foto del riquadro")) + "\n" +
-            "Immagine per il launcher: " + (topicCard?.second?.toString() ?: "foto originale"))
+            "Immagine per il launcher: " + (topicCard?.second?.toString() ?: "foto originale") + "\n" +
+            "— Ultimo aggiornamento, passo per passo —\n" + passi.joinToString("\n") + "\n" +
+            "— Nel sistema adesso —\n" + nelSistema(ctx, id, finalItems.size))
         // Dati dei video della fila preparati in anticipo (e salvati su disco): toccandone uno, il lettore parte subito
         for (n in items.take(16)) n.video?.let { try { JwApi.videoSync(it) } catch (t: Throwable) { /* non importante */ } }
     }
