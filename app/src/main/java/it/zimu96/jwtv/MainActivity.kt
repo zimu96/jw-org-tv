@@ -696,17 +696,6 @@ class MainActivity : Activity() {
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); HomeChannel.publishLatest(this, force = true); toast("Aggiorno la fila…") })
         l.addView(item("Stato della fila (diagnosi)") { hideMenu(); showFilaStatus() })
-        l.addView(item("Ricrea la fila da zero") {
-            hideMenu()
-            Panel.confirm(
-                this, "Ricreare la fila?",
-                "La fila nella schermata iniziale viene tolta e rifatta con i contenuti di adesso. In Projectivy potrebbe servire riattivarla.",
-                "Ricrea", "Annulla",
-            ) {
-                HomeChannel.ricrea(this)
-                toast("Ricreo la fila…")
-            }
-        })
         l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()

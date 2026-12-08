@@ -40,6 +40,29 @@ object HomeChannel {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("status", s).apply()
     }
 
+    /** null se nel sistema la fila [id] ha esattamente le schede [titoli] (stesso numero, primi titoli in ordine) */
+    private fun confronta(ctx: Context, id: Long, titoli: List<String>): String? = try {
+        val nelSistema = ArrayList<Pair<Int, String>>()
+        ctx.contentResolver.query(
+            TvContractCompat.PreviewPrograms.CONTENT_URI,
+            arrayOf(
+                TvContractCompat.PreviewPrograms.COLUMN_CHANNEL_ID,
+                TvContractCompat.PreviewPrograms.COLUMN_WEIGHT,
+                TvContractCompat.PreviewPrograms.COLUMN_TITLE,
+            ),
+            null, null, null,
+        )?.use { c -> while (c.moveToNext()) if (c.getLong(0) == id) nelSistema += c.getInt(1) to (c.getString(2) ?: "") }
+        val ordinati = nelSistema.sortedByDescending { it.first }.map { it.second }
+        val n = minOf(6, titoli.size)
+        when {
+            ordinati.size != titoli.size -> "nel sistema ${ordinati.size} schede, attese ${titoli.size}"
+            ordinati.take(n) != titoli.take(n) -> "le prime schede nel sistema sono diverse da quelle nuove"
+            else -> null
+        }
+    } catch (t: Throwable) {
+        null // il sistema non si lascia leggere: niente controllo, resta l'aggiornamento normale
+    }
+
     /** Quello che c'è davvero nel sistema: canali dell'app e schede del canale, con i primi titoli in ordine. */
     private fun nelSistema(ctx: Context, id: Long, attese: Int): String = try {
         var canali = 0
@@ -66,25 +89,6 @@ object HomeChannel {
             "Prime schede nel sistema:\n$primi"
     } catch (t: Throwable) {
         "Non riesco a leggere il sistema: $t"
-    }
-
-    /**
-     * «Ricrea la fila da zero»: toglie il canale e lo ricrea con le schede di adesso. Da usare solo se il sistema è
-     * giusto ma il launcher continua a mostrare la fila vecchia (in Projectivy potrebbe servire riattivarla).
-     */
-    fun ricrea(ctx: Context) {
-        val app = ctx.applicationContext
-        Thread {
-            try {
-                val p = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-                val id = p.getLong("channel", -1L)
-                if (id != -1L) runCatching { app.contentResolver.delete(TvContractCompat.buildChannelUri(id), null, null) }
-                p.edit().remove("channel").remove("logo").apply()
-                publish(app)
-            } catch (t: Throwable) {
-                setStatus(app, "Errore nel ricreare la fila: $t")
-            }
-        }.start()
     }
 
     /** L'indirizzo che apre un video dalla schermata iniziale. */
@@ -231,7 +235,7 @@ object HomeChannel {
         return n.copy(video = key, seconds = v.seconds, image = n.image ?: v.imageLarge ?: v.image)
     }
 
-    private fun publish(ctx: Context) {
+    private fun publish(ctx: Context, rifatta: String? = null) {
         val (topic0, grid0) = try { fetchFeatured() } catch (t: Throwable) { Pair(emptyList<News>(), emptyList<News>()) }
         val videos = try {
             JwApi.categoryFresh("LatestVideos")?.media.orEmpty().take(8).map {
@@ -272,6 +276,7 @@ object HomeChannel {
         val p = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         var id = p.getLong("channel", -1L)
         val passi = ArrayList<String>()
+        if (rifatta != null) passi += "la fila non corrispondeva ($rifatta): rifatta da sola"
         // Canali dell'app che ci sono davvero nel sistema: quello salvato deve esistere, gli altri sono residui
         val canali = ArrayList<Long>()
         try {
@@ -367,6 +372,16 @@ object HomeChannel {
             } catch (t: Throwable) { passi += "scheda «${n.title.take(30)}»: $t" }
         }
         passi.add(0, "schede: $aggiunte aggiunte, $aggiornate aggiornate, $cancellate tolte (prima ce n'erano ${esistenti.size})")
+        // Controllo: si rilegge dal sistema quello che c'è davvero nella fila. Se non è quello atteso (schede vecchie
+        // rimaste, numero diverso, primi titoli diversi) si toglie il canale e lo si rifà subito, da solo, una volta.
+        val problema = confronta(ctx, id, finalItems.map { it.title })
+        if (problema != null && rifatta == null) {
+            runCatching { ctx.contentResolver.delete(TvContractCompat.buildChannelUri(id), null, null) }
+            p.edit().remove("channel").remove("logo").apply()
+            publish(ctx, problema)
+            return
+        }
+        if (problema != null) passi += "anche dopo averla rifatta: $problema"
         p.edit().putLong("last", System.currentTimeMillis()).apply()
         val hhmm = java.text.SimpleDateFormat("dd/MM HH:mm", java.util.Locale.ITALY).format(java.util.Date())
         setStatus(ctx, "Ultimo aggiornamento: $hhmm\n" +
