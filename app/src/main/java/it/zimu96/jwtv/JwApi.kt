@@ -196,6 +196,15 @@ object JwApi {
     /** Come [fetchVideo] ma aspetta la risposta (da usare fuori dal thread principale). */
     fun videoSync(lank: String): VideoInfo? = try { loadVideo(lank) } catch (e: Exception) { null }
 
+    /** Prepara i dati di un video in sottofondo (cursore fermo su una scheda): al clic il lettore parte subito */
+    private val inPreparazione = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    fun prefetch(lank: String) {
+        if (!inPreparazione.add(lank)) return
+        Thread {
+            try { loadVideo(lank) } catch (e: Exception) { /* al clic si riprova */ } finally { inPreparazione.remove(lank) }
+        }.start()
+    }
+
     /** Come [fetchCategory] ma aspetta la risposta (da usare fuori dal thread principale). */
     fun categorySync(key: String): Category? = cached(key) ?: loadDisk(key) ?: try { loadCategory(key) } catch (e: Exception) { null }
 

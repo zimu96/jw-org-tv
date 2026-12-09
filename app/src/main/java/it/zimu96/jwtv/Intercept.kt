@@ -206,6 +206,14 @@ object Intercept {
     paintButtons();
   }
   // L'app lo richiama quando cambia qualcosa (download iniziato, finito, eliminato)
+  // Cursore fermo su una scheda: si prepara il suo video (vedi MainActivity.preparaSottoCursore)
+  window.__jwtvAt = function (x, y) {
+    var el = document.elementFromPoint(x, y);
+    var a = el && el.closest ? el.closest('a[href*="mediaitems/"], a[href*="lank="]') : null;
+    if (!a) return;
+    var m = VID.exec(a.href);
+    if (m) { try { JwTv.prefetch(m[1]); } catch (e) {} }
+  };
   window.__jwtvRefresh = function () {
     try { state = JSON.parse(JwTv.state()); } catch (e) {}
     paintAll();

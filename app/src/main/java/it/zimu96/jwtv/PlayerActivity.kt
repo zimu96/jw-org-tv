@@ -52,6 +52,7 @@ import kotlin.math.abs
 class PlayerActivity : Activity() {
     companion object {
         const val EXTRA_KEY = "key"
+        const val EXTRA_T0 = "t0"
         const val EXTRA_FROM_PAGE = "fromPage"
         const val EXTRA_FROM_CARD = "fromCard"
 
@@ -87,6 +88,9 @@ class PlayerActivity : Activity() {
     private var fromPage = false
     /** Aperto da una scheda del launcher: con Indietro si vede la pagina del video, poi un altro Indietro torna al launcher. */
     private var fromCard = false
+    /** Momento del clic (per misurare quanto ci mette il video a partire) */
+    private var t0 = 0L
+    private var primoFotogramma = false
     private var player: ExoPlayer? = null
     private var info: JwApi.VideoInfo? = null
     private var current: JwApi.Quality? = null
@@ -126,6 +130,7 @@ class PlayerActivity : Activity() {
             return
         }
         key = link?.lastPathSegment ?: intent.getStringExtra(EXTRA_KEY) ?: run { finish(); return }
+        t0 = intent.getLongExtra(EXTRA_T0, 0L)
         fromCard = link != null
         fromPage = intent.getBooleanExtra(EXTRA_FROM_PAGE, false)
 
@@ -335,6 +340,14 @@ class PlayerActivity : Activity() {
         val p = ExoPlayer.Builder(this, renderers).setLoadControl(load).build()
         p.setVideoSurfaceView(surface)
         p.addListener(object : Player.Listener {
+            override fun onRenderedFirstFrame() {
+                if (primoFotogramma || t0 == 0L) return
+                primoFotogramma = true
+                val ms = android.os.SystemClock.uptimeMillis() - t0
+                android.util.Log.i("jwtv-tempo", "primo fotogramma dopo ${ms} ms")
+                Toast.makeText(this@PlayerActivity, "Primo fotogramma: ${ms / 1000.0} s", Toast.LENGTH_SHORT).show()
+            }
+
             override fun onPlaybackStateChanged(state: Int) {
                 spinner.visibility = if (state == Player.STATE_BUFFERING) View.VISIBLE else View.GONE
                 if (state == Player.STATE_ENDED) {

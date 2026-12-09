@@ -155,6 +155,11 @@ class MainActivity : Activity() {
     /** Il sito chiama questi metodi (script iniettato, vedi [Intercept]). */
     inner class Bridge {
         @JavascriptInterface
+        fun prefetch(key: String) {
+            if (key.matches(Regex("pub-[A-Za-z0-9_\\-]+_VIDEO", RegexOption.IGNORE_CASE))) JwApi.prefetch(key)
+        }
+
+        @JavascriptInterface
         fun openVideo(key: String) {
             runOnUiThread { openPlayer(key) }
         }
@@ -431,6 +436,7 @@ class MainActivity : Activity() {
         val onItsPage = web.url?.contains("jwtv=video~$key") == true
         val i = Intent(this, PlayerActivity::class.java)
             .putExtra(PlayerActivity.EXTRA_KEY, key)
+            .putExtra(PlayerActivity.EXTRA_T0, SystemClock.uptimeMillis())
             .putExtra(PlayerActivity.EXTRA_FROM_PAGE, onItsPage || fromCard)
         // Da una scheda del launcher: quando il lettore si chiude (Indietro) si chiude anche l'app e si torna al launcher
         if (fromCard) startActivityForResult(i, REQ_CARD_PLAYER) else startActivity(i)
@@ -924,7 +930,14 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Dopo mezzo secondo di cursore fermo, si prepara il video sotto la freccia */
+    private val preparaSottoCursore = Runnable {
+        val s = web.scale.takeIf { it > 0f } ?: 1f
+        web.evaluateJavascript("window.__jwtvAt && window.__jwtvAt(${cursor.cx / s},${cursor.cy / s})", null)
+    }
+
     private fun startMove() {
+        root.removeCallbacks(preparaSottoCursore)
         if (moving) return
         moving = true
         moveStartMs = SystemClock.uptimeMillis()
@@ -933,6 +946,8 @@ class MainActivity : Activity() {
     }
 
     private fun stopMove() {
+        root.removeCallbacks(preparaSottoCursore)
+        root.postDelayed(preparaSottoCursore, 500)
         dirX = 0
         dirY = 0
         velX = 0f
