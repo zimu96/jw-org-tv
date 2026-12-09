@@ -438,7 +438,7 @@ class PlayerActivity : Activity() {
         val p = player ?: return
         if (p.isPlaying) {
             p.pause()
-            showBar(false)
+            showBar(true)
         } else {
             p.play()
         }
