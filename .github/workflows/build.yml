@@ -75,6 +75,15 @@ jobs:
           VERSION: 1.0.${{ inputs.numero || github.run_number }}
         run: |
           cp jw-org-tv.apk "JW-ORG-TV-$VERSION.apk"
+          # Novità: i messaggi dei commit dall'ultima release (senza «[skip ci]»)
+          PREV=$(gh api "repos/$REPO/releases/latest" --jq .target_commitish 2>/dev/null || true)
+          git fetch --quiet --depth=300 origin main 2>/dev/null || true
+          if [ -n "$PREV" ] && git cat-file -e "$PREV" 2>/dev/null; then
+            NOVITA=$(git log --no-merges --format='- %s' "$PREV..$GITHUB_SHA" 2>/dev/null)
+          else
+            NOVITA=$(git log --no-merges -n 12 --format='- %s' "$GITHUB_SHA" 2>/dev/null)
+          fi
+          NOVITA=$(printf '%s\n' "$NOVITA" | sed 's/ *\[skip ci\]//' | grep -v 'Co-Authored-By' | grep -v '^- *$' | head -40)
           cat > note.md <<EOT
           **JW.ORG TV $VERSION** (jw.org per Android TV / Google TV)
 
@@ -84,6 +93,7 @@ jobs:
           Download \`JW-ORG-TV-$VERSION.apk\` below and install it on your TV (Android 10 or later),
           for example with the Downloader app or adb. It installs over a previous version.
           EOT
+          printf "\n## Novità\n%s\n" "$NOVITA" >> note.md
           # Stessa versione rifatta: la release vecchia con lo stesso numero si sostituisce
           gh release delete "v$VERSION" --cleanup-tag -y 2>/dev/null || true
           gh release create "v$VERSION" "JW-ORG-TV-$VERSION.apk" \

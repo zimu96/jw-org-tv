@@ -709,19 +709,29 @@ class MainActivity : Activity() {
             }
             setOnClickListener { action() }
         }
-        l.addView(item("Zoom della pagina (+ / −)") { hideMenu(); showZoomDialog() })
-        l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
-        l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
-        l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
-        l.addView(item("Ricarica") { hideMenu(); web.reload() })
-        l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); toast("Aggiorno la fila…"); HomeChannel.publishLatest(this, force = true) { toast(it) } })
-        l.addView(item("Stato della fila (diagnosi)") { hideMenu(); showFilaStatus() })
-        l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
-        l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
-        arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
-        updateArrowItem()
-        l.addView(arrowItem)
-        l.addView(item("Esci") { hideMenu(); askExit() })
+        fun principale() {
+            l.removeAllViews()
+            l.addView(item("Zoom della pagina (+ / −)") { hideMenu(); showZoomDialog() })
+            l.addView(item("Home") { hideMenu(); web.loadUrl(HOME) })
+            l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
+            l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
+            l.addView(item("Ricarica") { hideMenu(); web.reload() })
+            l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); toast("Aggiorno la fila…"); HomeChannel.publishLatest(this, force = true) { toast(it) } })
+            l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
+            arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
+            updateArrowItem()
+            l.addView(arrowItem)
+            l.addView(item("Esci") { hideMenu(); askExit() })
+            l.addView(item("Diagnostica") { diagnostica() })
+        }
+        fun diagnostica() {
+            l.removeAllViews()
+            l.addView(item("‹ Torna al menu") { principale() })
+            l.addView(item("Stato della fila") { hideMenu(); showFilaStatus() })
+            l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
+        }
+        menuPrincipale = { principale() }
+        principale()
         return l
     }
 
@@ -882,6 +892,9 @@ class MainActivity : Activity() {
         slider.requestFocus()
     }
 
+    /** Ricostruisce il menu principale (dopo un sottomenu) */
+    private var menuPrincipale: (() -> Unit)? = null
+
     private fun showMenu() {
         stopMove()
         cursor.hideNow()
@@ -891,6 +904,7 @@ class MainActivity : Activity() {
 
     private fun hideMenu() {
         menu.visibility = View.GONE
+        menuPrincipale?.invoke() // la prossima volta il menu si apre dalle voci principali
         web.requestFocus()
     }
 

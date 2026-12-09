@@ -61,13 +61,20 @@ object Panel {
             setTextColor(Color.WHITE)
             typeface = android.graphics.Typeface.DEFAULT_BOLD
         })
-        box.addView(TextView(act).apply {
+        val testo = TextView(act).apply {
             text = message
             textSize = 19f
             setTextColor(0xFFD5DAE2.toInt())
             setPadding(0, (10 * d).toInt(), 0, (22 * d).toInt())
             maxWidth = (520 * d).toInt()
-        })
+        }
+        if (message.length > 260) {
+            // Testo lungo (per esempio le novità di una versione): scorre, con i tasti sempre visibili
+            box.addView(android.widget.ScrollView(act).apply { isFocusable = true; addView(testo) },
+                LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, (act.resources.displayMetrics.heightPixels * 0.42f).toInt()))
+        } else {
+            box.addView(testo)
+        }
         val row = LinearLayout(act).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.END }
         val bNo = button(no) { dlg.dismiss() }
         val bYes = button(yes) { dlg.dismiss(); onYes() }

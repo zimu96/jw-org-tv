@@ -32,7 +32,7 @@ object Updater {
     private const val PREFS = "update"
     private const val MIN_GAP = 10L * 60 * 1000
 
-    private class Info(val version: String, val url: String, val size: Long)
+    private class Info(val version: String, val url: String, val size: Long, val novita: String = "")
 
     private val ui = Handler(Looper.getMainLooper())
 
@@ -84,7 +84,10 @@ object Updater {
             for (i in 0 until assets.length()) {
                 val a = assets.getJSONObject(i)
                 if (a.optString("name").endsWith(".apk", true) && isNewer(tag, installedVersion(ctx))) {
-                    return Info(tag.removePrefix("v"), a.getString("browser_download_url"), a.optLong("size"))
+                    // Le novità sono nel testo della release, dopo la riga «## Novità» (scritta dalla compilazione)
+                    val corpo = json.optString("body", "")
+                    val novita = corpo.substringAfter("## Novità", "").trim().ifBlank { "" }
+                    return Info(tag.removePrefix("v"), a.getString("browser_download_url"), a.optLong("size"), novita)
                 }
             }
             return null
@@ -123,7 +126,9 @@ object Updater {
         Panel.confirm(
             act,
             "Nuova versione ${info.version}",
-            "È uscita la versione ${info.version}$mb, tu hai la ${installedVersion(act)}. Vuoi scaricarla e aggiornare adesso?",
+            "È uscita la versione ${info.version}$mb, tu hai la ${installedVersion(act)}." +
+                (if (info.novita.isNotBlank()) "\n\nNovità:\n" + info.novita else "") +
+                "\n\nVuoi scaricarla e aggiornare adesso?",
             "Aggiorna", "Più tardi"
         ) {
             if (!act.packageManager.canRequestPackageInstalls()) {
