@@ -73,6 +73,7 @@ class MainActivity : Activity() {
     private lateinit var bar: View
     private lateinit var cursor: CursorView
     private lateinit var menu: LinearLayout
+    private lateinit var menuScorre: android.widget.ScrollView
     private lateinit var arrowItem: TextView
     private lateinit var pill: TextView
     private val d by lazy { resources.displayMetrics.density }
@@ -266,12 +267,17 @@ class MainActivity : Activity() {
 
         menu = buildMenu()
         // Il menu scorre con Su/Giù se non sta tutto nello schermo (altezza massima: il 90%)
-        val menuScorre = object : android.widget.ScrollView(this) {
+        menuScorre = object : android.widget.ScrollView(this) {
             override fun onMeasure(w: Int, h: Int) {
                 val max = (resources.displayMetrics.heightPixels * 0.9f).toInt()
                 super.onMeasure(w, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST))
             }
-        }.apply { isVerticalScrollBarEnabled = false; isFillViewport = false }
+        }.apply {
+            isVerticalScrollBarEnabled = false
+            isFillViewport = false
+            isFocusable = false // il focus lo prendono le voci, non il contenitore
+            visibility = View.GONE
+        }
         menuScorre.addView(menu)
         root.addView(menuScorre, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
@@ -707,6 +713,7 @@ class MainActivity : Activity() {
             minWidth = (320 * d).toInt()
             setPadding((24 * d).toInt(), (14 * d).toInt(), (24 * d).toInt(), (14 * d).toInt())
             isFocusable = true
+            isFocusableInTouchMode = true // anche dopo aver usato la freccia (che fa dei tocchi sullo schermo)
             isClickable = true
             background = StateListDrawable().apply {
                 addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
@@ -906,12 +913,17 @@ class MainActivity : Activity() {
     private fun showMenu() {
         stopMove()
         cursor.hideNow()
+        menuScorre.visibility = View.VISIBLE
         menu.visibility = View.VISIBLE
+        // Il focus lascia la pagina e va alla prima voce; riprovo dopo il disegno, per sicurezza
+        web.clearFocus()
         menu.getChildAt(0).requestFocus()
+        menu.post { if (menu.visibility == View.VISIBLE && menu.findFocus() == null) menu.getChildAt(0)?.requestFocus() }
     }
 
     private fun hideMenu() {
         menu.visibility = View.GONE
+        menuScorre.visibility = View.GONE
         menuPrincipale?.invoke() // la prossima volta il menu si apre dalle voci principali
         web.requestFocus()
     }
