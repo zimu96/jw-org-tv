@@ -709,6 +709,12 @@ class MainActivity : Activity() {
             }
             setOnClickListener { action() }
         }
+        fun diagnostica() {
+            l.removeAllViews()
+            l.addView(item("‹ Torna al menu") { menuPrincipale?.invoke() })
+            l.addView(item("Stato della fila") { hideMenu(); showFilaStatus() })
+            l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
+        }
         fun principale() {
             l.removeAllViews()
             l.addView(item("Zoom della pagina (+ / −)") { hideMenu(); showZoomDialog() })
@@ -723,12 +729,6 @@ class MainActivity : Activity() {
             l.addView(arrowItem)
             l.addView(item("Esci") { hideMenu(); askExit() })
             l.addView(item("Diagnostica") { diagnostica() })
-        }
-        fun diagnostica() {
-            l.removeAllViews()
-            l.addView(item("‹ Torna al menu") { principale() })
-            l.addView(item("Stato della fila") { hideMenu(); showFilaStatus() })
-            l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
         }
         menuPrincipale = { principale() }
         principale()
