@@ -265,7 +265,15 @@ class MainActivity : Activity() {
         root.addView(cursor, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START))
 
         menu = buildMenu()
-        root.addView(menu, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        // Il menu scorre con Su/Giù se non sta tutto nello schermo (altezza massima: il 90%)
+        val menuScorre = object : android.widget.ScrollView(this) {
+            override fun onMeasure(w: Int, h: Int) {
+                val max = (resources.displayMetrics.heightPixels * 0.9f).toInt()
+                super.onMeasure(w, MeasureSpec.makeMeasureSpec(max, MeasureSpec.AT_MOST))
+            }
+        }.apply { isVerticalScrollBarEnabled = false; isFillViewport = false }
+        menuScorre.addView(menu)
+        root.addView(menuScorre, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
 
         setContentView(root)
         hideSystemBars()
@@ -712,6 +720,7 @@ class MainActivity : Activity() {
         fun diagnostica() {
             l.removeAllViews()
             l.addView(item("‹ Torna al menu") { menuPrincipale?.invoke() })
+            l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); toast("Aggiorno la fila…"); HomeChannel.publishLatest(this, force = true) { toast(it) } })
             l.addView(item("Stato della fila") { hideMenu(); showFilaStatus() })
             l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
         }
@@ -722,13 +731,12 @@ class MainActivity : Activity() {
             l.addView(item("Video (elenco veloce)") { hideMenu(); openLibrary(SiteHtml.ROOT_KEY) })
             l.addView(item("Scaricati") { hideMenu(); openLibrary(SiteHtml.OFFLINE_KEY) })
             l.addView(item("Ricarica") { hideMenu(); web.reload() })
-            l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); toast("Aggiorno la fila…"); HomeChannel.publishLatest(this, force = true) { toast(it) } })
             l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
             arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
             updateArrowItem()
             l.addView(arrowItem)
-            l.addView(item("Esci") { hideMenu(); askExit() })
             l.addView(item("Diagnostica") { diagnostica() })
+            l.addView(item("Esci") { hideMenu(); askExit() })
         }
         menuPrincipale = { principale() }
         principale()
