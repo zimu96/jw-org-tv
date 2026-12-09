@@ -116,6 +116,12 @@ class MainActivity : Activity() {
             val w = root.width
             val h = root.height
             cursor.place(cursor.cx + velX * dt, cursor.cy + velY * dt, w, h)
+            // Ogni 60 ms circa si guarda cosa c'è sotto la freccia: arrivando su un video si prepara subito, uscendo si annulla
+            val adesso = SystemClock.uptimeMillis()
+            if (adesso - ultimoControllo >= 60) {
+                ultimoControllo = adesso
+                preparaSottoCursore.run()
+            }
 
             // Vicino ai bordi, spingendo verso il bordo, la pagina scorre: lenta, e un po' più veloce verso il bordo
             val zone = 56f * d
@@ -160,6 +166,12 @@ class MainActivity : Activity() {
             if (key.matches(Regex("pub-[A-Za-z0-9_\\-]+_VIDEO", RegexOption.IGNORE_CASE))) JwApi.prefetch(key)
         }
 
+        /** Il cursore è uscito dal link o dalla miniatura: smette di preparare */
+        @JavascriptInterface
+        fun leave() {
+            JwApi.lascia()
+        }
+
         /** Tutti i link a video della pagina (liste, miniature, pubblicazioni): si preparano in sottofondo */
         @JavascriptInterface
         fun scan(json: String) {
@@ -168,7 +180,7 @@ class MainActivity : Activity() {
                 for (i in 0 until minOf(a.length(), 16)) {
                     val u = a.getString(i)
                     val m = Regex("(pub-[A-Za-z0-9_\\-]+_VIDEO)", RegexOption.IGNORE_CASE).find(u)
-                    if (m != null) JwApi.prefetch(m.groupValues[1])
+                    if (m != null) JwApi.prefetchSfondo(m.groupValues[1])
                     else if (u.startsWith("https://www.jw.org/") && u.contains("/biblioteca-digitale/video/")) JwApi.prefetchPage(u)
                 }
             } catch (e: Exception) { /* non importante */ }
@@ -1010,7 +1022,8 @@ class MainActivity : Activity() {
         }
     }
 
-    /** Dopo mezzo secondo di cursore fermo, si prepara il video sotto la freccia */
+    /** Cosa c'è sotto la freccia: all'arrivo su un video lo si prepara subito, all'uscita si smette */
+    private var ultimoControllo = 0L
     private val preparaSottoCursore = Runnable {
         val s = web.scale.takeIf { it > 0f } ?: 1f
         web.evaluateJavascript("window.__jwtvAt && window.__jwtvAt(${cursor.cx / s},${cursor.cy / s})", null)
@@ -1027,7 +1040,7 @@ class MainActivity : Activity() {
 
     private fun stopMove() {
         root.removeCallbacks(preparaSottoCursore)
-        root.postDelayed(preparaSottoCursore, 500)
+        root.postDelayed(preparaSottoCursore, 120) // posizione finale, appena si ferma
         dirX = 0
         dirY = 0
         velX = 0f

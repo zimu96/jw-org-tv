@@ -86,16 +86,31 @@ object JwApi {
         synchronized(videoCache) {
             videoCache[lank]?.takeIf { System.currentTimeMillis() - it.first < VALIDITA_MS }?.let { return it.second }
         }
-        // Copia su disco (12 ore): un video toccato nella fila del launcher parte subito, senza aspettare la rete
-        val d = loadVideoDisk(lank)
-        val v = d ?: loadVideoNet(lank) ?: return null
-        if (d == null) saveVideoDisk(lank, v)
-        synchronized(videoCache) {
-            if (videoCache.size > 40) videoCache.clear()
-            videoCache[lank] = System.currentTimeMillis() to v
+        // Una sola richiesta per video: se la preparazione è già partita, il clic aspetta quella invece di rifarla
+        val mia = java.util.concurrent.FutureTask<VideoInfo?> {
+            // Copia su disco (12 ore): un video toccato nella fila del launcher parte subito, senza aspettare la rete
+            val d = loadVideoDisk(lank)
+            val v = d ?: loadVideoNet(lank)
+            if (v != null) {
+                if (d == null) saveVideoDisk(lank, v)
+                synchronized(videoCache) {
+                    if (videoCache.size > 40) videoCache.clear()
+                    videoCache[lank] = System.currentTimeMillis() to v
+                }
+            }
+            v
         }
-        return v
+        val inCorso = inVolo.putIfAbsent(lank, mia)
+        if (inCorso != null) return try { inCorso.get() } catch (e: Exception) { null }
+        try {
+            mia.run()
+            return mia.get()
+        } finally {
+            inVolo.remove(lank)
+        }
     }
+
+    private val inVolo = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.FutureTask<VideoInfo?>>()
 
     private fun videoFile(lank: String): File? = dir?.let { File(it, "v_" + lank.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".json") }
 
@@ -204,7 +219,7 @@ object JwApi {
 
     /** Una pagina del sito che contiene un video: si legge in sottofondo e si prepara il video principale */
     fun prefetchPage(url: String) {
-        pagineVideo[url]?.let { prefetch(it); return }
+        pagineVideo[url]?.let { prefetchSfondo(it); return }
         if (!pagineProvate.add(url)) return
         pagineCoda.execute {
             try {
@@ -219,7 +234,7 @@ object JwApi {
                         ?: Regex("docid=(\\d+)").find(html)?.groupValues?.get(1)?.let { "docid-${it}_1_VIDEO" }
                     if (key != null) {
                         pagineVideo[url] = key
-                        prefetch(key)
+                        prefetchSfondo(key)
                     }
                 } finally {
                     c.disconnect()
@@ -228,7 +243,25 @@ object JwApi {
         }
     }
 
+    /** Il video che il cursore ha sotto adesso: una preparazione non ancora partita per un altro video si annulla */
+    @Volatile private var voluto: String? = null
+    private val poolHover = java.util.concurrent.Executors.newFixedThreadPool(2)
+
+    /** Cursore appena arrivato su un video: si prepara subito. Se esce prima che parta, non si fa niente. */
     fun prefetch(lank: String) {
+        voluto = lank
+        synchronized(videoCache) { if (videoCache[lank] != null) return }
+        poolHover.execute {
+            if (voluto != lank) return@execute // il cursore è già altrove
+            try { loadVideo(lank) } catch (e: Exception) { /* al clic si riprova */ }
+        }
+    }
+
+    /** Il cursore è uscito dalla scheda o dal link */
+    fun lascia() { voluto = null }
+
+    /** Preparazione in sottofondo senza annullamento (tutti i link della pagina) */
+    fun prefetchSfondo(lank: String) {
         if (!inPreparazione.add(lank)) return
         Thread {
             try { loadVideo(lank) } catch (e: Exception) { /* al clic si riprova */ } finally { inPreparazione.remove(lank) }

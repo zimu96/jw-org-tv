@@ -221,13 +221,22 @@ object Intercept {
   setTimeout(function () { window.__jwtvScan(); }, 700);
   setTimeout(function () { window.__jwtvScan(); }, 2500);
   // Cursore fermo su una scheda: si prepara il suo video (vedi MainActivity.preparaSottoCursore)
+  var cursoreSu = null; // il link a un video che il cursore ha sotto adesso
   window.__jwtvAt = function (x, y) {
     var el = document.elementFromPoint(x, y);
     var a = el && el.closest ? el.closest('a[href]') : null;
-    if (!a) return;
-    var m = VID.exec(a.href);
-    if (m) { try { JwTv.prefetch(m[1]); } catch (e) {} }
-    else if (/\/biblioteca-digitale\/video\/[^?#]+/i.test(a.href)) { try { JwTv.scan(JSON.stringify([a.href])); } catch (e) {} }
+    var key = null, pagina = null;
+    if (a) {
+      var m = VID.exec(a.href);
+      if (m) key = m[1];
+      else if (/\/biblioteca-digitale\/video\/[^?#]+/i.test(a.href) && a.href.indexOf('jwtv=') < 0) pagina = a.href;
+    }
+    var ora = key || pagina;
+    if (ora === cursoreSu) return;      // ancora sullo stesso link
+    if (cursoreSu) { try { JwTv.leave(); } catch (e) {} }
+    cursoreSu = ora;
+    if (key) { try { JwTv.prefetch(key); } catch (e) {} }
+    else if (pagina) { try { JwTv.scan(JSON.stringify([pagina])); } catch (e) {} }
   };
   window.__jwtvRefresh = function () {
     try { state = JSON.parse(JwTv.state()); } catch (e) {}
