@@ -739,12 +739,12 @@ class MainActivity : Activity() {
         // Dopo aver rifatto le voci la voce premuta non c'è più e Android darebbe il focus alla pagina: lo si rimette alle voci
         fun focusAlleVoci(daIndice: Int) {
             fun prova() {
-                if (menu.visibility != View.VISIBLE) return
+                if (l.visibility != View.VISIBLE) return
                 (l.getChildAt(daIndice) ?: l.getChildAt(0))?.requestFocus()
             }
             prova()
-            l.post { if (menu.visibility == View.VISIBLE && l.findFocus() == null) prova() }
-            l.postDelayed({ if (menu.visibility == View.VISIBLE && l.findFocus() == null) prova() }, 120)
+            l.post { if (l.visibility == View.VISIBLE && l.findFocus() == null) prova() }
+            l.postDelayed({ if (l.visibility == View.VISIBLE && l.findFocus() == null) prova() }, 120)
         }
         fun diagnostica() {
             l.removeAllViews()
