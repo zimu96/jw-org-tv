@@ -206,13 +206,28 @@ object Intercept {
     paintButtons();
   }
   // L'app lo richiama quando cambia qualcosa (download iniziato, finito, eliminato)
+  // Tutti i link a video della pagina (liste, miniature, pubblicazioni): si preparano in sottofondo
+  window.__jwtvScan = function () {
+    var out = [], seen = {};
+    var as = document.querySelectorAll('a[href]');
+    for (var i = 0; i < as.length && out.length < 16; i++) {
+      var h = as[i].href || '';
+      if (!h || seen[h]) continue;
+      if (VID.test(h) || (/\/biblioteca-digitale\/video\/[^?#]+/i.test(h) && h.indexOf('jwtv=') < 0)) { seen[h] = 1; out.push(h); }
+    }
+    if (out.length) { try { JwTv.scan(JSON.stringify(out)); } catch (e) {} }
+  };
+  // La scansione parte da sola quando la pagina è pronta, e di nuovo dopo un attimo (il contenuto arriva a pezzi)
+  setTimeout(function () { window.__jwtvScan(); }, 700);
+  setTimeout(function () { window.__jwtvScan(); }, 2500);
   // Cursore fermo su una scheda: si prepara il suo video (vedi MainActivity.preparaSottoCursore)
   window.__jwtvAt = function (x, y) {
     var el = document.elementFromPoint(x, y);
-    var a = el && el.closest ? el.closest('a[href*="mediaitems/"], a[href*="lank="]') : null;
+    var a = el && el.closest ? el.closest('a[href]') : null;
     if (!a) return;
     var m = VID.exec(a.href);
     if (m) { try { JwTv.prefetch(m[1]); } catch (e) {} }
+    else if (/\/biblioteca-digitale\/video\/[^?#]+/i.test(a.href)) { try { JwTv.scan(JSON.stringify([a.href])); } catch (e) {} }
   };
   window.__jwtvRefresh = function () {
     try { state = JSON.parse(JwTv.state()); } catch (e) {}

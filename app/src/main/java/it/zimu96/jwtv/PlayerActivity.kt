@@ -91,6 +91,8 @@ class PlayerActivity : Activity() {
     /** Momento del clic (per misurare quanto ci mette il video a partire) */
     private var t0 = 0L
     private var primoFotogramma = false
+    /** Dal clic ai dati del video (0 = già pronti o non misurato) */
+    private var tInfo = 0L
     private var player: ExoPlayer? = null
     private var info: JwApi.VideoInfo? = null
     private var current: JwApi.Quality? = null
@@ -296,6 +298,7 @@ class PlayerActivity : Activity() {
 
     private fun startOnline(v: JwApi.VideoInfo) {
         info = v
+        if (t0 != 0L) tInfo = android.os.SystemClock.uptimeMillis() - t0
         if (v.qualities.first().label == "Audio") showCover(v.imageLarge ?: v.image)
         title = v.title
         // La risoluzione più alta offerta dal sito per questo video
@@ -344,8 +347,8 @@ class PlayerActivity : Activity() {
                 if (primoFotogramma || t0 == 0L) return
                 primoFotogramma = true
                 val ms = android.os.SystemClock.uptimeMillis() - t0
-                android.util.Log.i("jwtv-tempo", "primo fotogramma dopo ${ms} ms")
-                Toast.makeText(this@PlayerActivity, "Primo fotogramma: ${ms / 1000.0} s", Toast.LENGTH_SHORT).show()
+                android.util.Log.i("jwtv-tempo", "primo fotogramma dopo ${ms} ms, dati dopo ${tInfo} ms")
+                Tempi.registra(this@PlayerActivity, key, tInfo, ms)
             }
 
             override fun onPlaybackStateChanged(state: Int) {

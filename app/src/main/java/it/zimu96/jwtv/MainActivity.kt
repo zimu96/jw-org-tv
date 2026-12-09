@@ -159,6 +159,20 @@ class MainActivity : Activity() {
             if (key.matches(Regex("pub-[A-Za-z0-9_\\-]+_VIDEO", RegexOption.IGNORE_CASE))) JwApi.prefetch(key)
         }
 
+        /** Tutti i link a video della pagina (liste, miniature, pubblicazioni): si preparano in sottofondo */
+        @JavascriptInterface
+        fun scan(json: String) {
+            try {
+                val a = org.json.JSONArray(json)
+                for (i in 0 until minOf(a.length(), 16)) {
+                    val u = a.getString(i)
+                    val m = Regex("(pub-[A-Za-z0-9_\\-]+_VIDEO)", RegexOption.IGNORE_CASE).find(u)
+                    if (m != null) JwApi.prefetch(m.groupValues[1])
+                    else if (u.startsWith("https://www.jw.org/") && u.contains("/biblioteca-digitale/video/")) JwApi.prefetchPage(u)
+                }
+            } catch (e: Exception) { /* non importante */ }
+        }
+
         @JavascriptInterface
         fun openVideo(key: String) {
             runOnUiThread { openPlayer(key) }
@@ -702,12 +716,31 @@ class MainActivity : Activity() {
         l.addView(item("Ricarica") { hideMenu(); web.reload() })
         l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); toast("Aggiorno la fila…"); HomeChannel.publishLatest(this, force = true) { toast(it) } })
         l.addView(item("Stato della fila (diagnosi)") { hideMenu(); showFilaStatus() })
+        l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
         l.addView(item("Controlla aggiornamenti dell'app") { hideMenu(); Updater.check(this, manual = true) })
         arrowItem = item("") { arrowOn = !arrowOn; updateArrowItem(); if (!arrowOn) { stopMove(); cursor.hideNow() } }
         updateArrowItem()
         l.addView(arrowItem)
         l.addView(item("Esci") { hideMenu(); askExit() })
         return l
+    }
+
+    /** Tempi di avvio dei video, dal menu (nessun avviso a schermo) */
+    private fun showTempi() {
+        val d = resources.displayMetrics.density
+        val dlg = Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        val testo = TextView(this).apply {
+            text = Tempi.righe(this@MainActivity)
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setPadding((24 * d).toInt(), (20 * d).toInt(), (24 * d).toInt(), (20 * d).toInt())
+        }
+        val scorre = android.widget.ScrollView(this).apply { addView(testo) }
+        dlg.setContentView(scorre)
+        dlg.show()
+        dlg.window?.setLayout((560 * d).toInt(), (resources.displayMetrics.heightPixels * 0.8f).toInt())
+        scorre.requestFocus()
     }
 
     /** Diagnosi della fila nel launcher: la scheda dell'argomento come l'ha disegnata l'app e cosa è successo all'ultimo aggiornamento. */

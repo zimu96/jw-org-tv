@@ -198,6 +198,36 @@ object JwApi {
 
     /** Prepara i dati di un video in sottofondo (cursore fermo su una scheda): al clic il lettore parte subito */
     private val inPreparazione = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val pagineVideo = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val pagineProvate = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+    private val pagineCoda = java.util.concurrent.Executors.newFixedThreadPool(2)
+
+    /** Una pagina del sito che contiene un video: si legge in sottofondo e si prepara il video principale */
+    fun prefetchPage(url: String) {
+        pagineVideo[url]?.let { prefetch(it); return }
+        if (!pagineProvate.add(url)) return
+        pagineCoda.execute {
+            try {
+                val c = URL(url).openConnection() as HttpURLConnection
+                try {
+                    c.connectTimeout = 8000
+                    c.readTimeout = 10000
+                    c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 12) JW-ORG-TV")
+                    if (c.responseCode != 200) return@execute
+                    val html = c.inputStream.bufferedReader().use { r -> val b = CharArray(400_000); val n = r.read(b); String(b, 0, maxOf(n, 0)) }
+                    val key = Regex("(pub-[A-Za-z0-9_\\-]+_VIDEO)", RegexOption.IGNORE_CASE).find(html)?.groupValues?.get(1)
+                        ?: Regex("docid=(\\d+)").find(html)?.groupValues?.get(1)?.let { "docid-${it}_1_VIDEO" }
+                    if (key != null) {
+                        pagineVideo[url] = key
+                        prefetch(key)
+                    }
+                } finally {
+                    c.disconnect()
+                }
+            } catch (e: Exception) { /* al clic si riprova */ }
+        }
+    }
+
     fun prefetch(lank: String) {
         if (!inPreparazione.add(lank)) return
         Thread {
