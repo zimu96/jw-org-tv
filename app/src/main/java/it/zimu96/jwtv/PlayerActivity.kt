@@ -102,6 +102,14 @@ class PlayerActivity : Activity() {
     private var subsOn = false
     private var barVisible = false
     private var menuOpen = false
+    private var longBack = false
+    private var hiddenMenu: android.app.Dialog? = null
+    private val longBackRunnable = Runnable {
+        if (hiddenMenu?.isShowing != true) {
+            longBack = true
+            showHiddenMenu()
+        }
+    }
     private var leaving = false
     private var fileMode = false
     private var ended = false
@@ -595,6 +603,52 @@ class PlayerActivity : Activity() {
         menuPanel.getChildAt(focusIndex).requestFocus()
     }
 
+    /** Il menu nascosto, anche durante il video: via di fuga per aggiornare l'app se la schermata principale non parte */
+    private fun showHiddenMenu() {
+        val wasPlaying = player?.isPlaying == true
+        player?.pause()
+        val d = resources.displayMetrics.density
+        val dlg = android.app.Dialog(this)
+        dlg.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE)
+        dlg.window?.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+        dlg.window?.setDimAmount(0.4f)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply { setColor(0xF01E1E1E.toInt()); cornerRadius = 16 * d }
+            val p = (12 * d).toInt()
+            setPadding(p, p, p, p)
+        }
+        fun voce(testo: String, azione: () -> Unit) = TextView(this).apply {
+            text = testo
+            textSize = 22f
+            setTextColor(Color.WHITE)
+            minWidth = (320 * d).toInt()
+            setPadding((24 * d).toInt(), (14 * d).toInt(), (24 * d).toInt(), (14 * d).toInt())
+            isFocusable = true
+            isFocusableInTouchMode = true
+            isClickable = true
+            background = StateListDrawable().apply {
+                addState(intArrayOf(android.R.attr.state_focused), GradientDrawable().apply {
+                    setColor(getColor(R.color.barra_blu)); cornerRadius = 10 * d
+                })
+                addState(intArrayOf(), android.graphics.drawable.ColorDrawable(Color.TRANSPARENT))
+            }
+            setOnClickListener { azione() }
+        }
+        box.addView(voce("Controlla aggiornamenti dell'app") { dlg.dismiss(); Updater.check(this@PlayerActivity, manual = true) })
+        box.addView(voce("Aggiorna la fila della schermata iniziale") {
+            dlg.dismiss()
+            Toast.makeText(this@PlayerActivity, "Aggiorno la fila…", Toast.LENGTH_SHORT).show()
+            HomeChannel.publishLatest(this@PlayerActivity, force = true) { Toast.makeText(this@PlayerActivity, it, Toast.LENGTH_LONG).show() }
+        })
+        box.addView(voce("Chiudi il video") { dlg.dismiss(); leave() })
+        dlg.setContentView(box)
+        dlg.setOnDismissListener { if (wasPlaying && !isFinishing) player?.play() }
+        hiddenMenu = dlg
+        dlg.show()
+        box.getChildAt(0).requestFocus()
+    }
+
     private fun closeMenu() {
         menuPanel.visibility = View.GONE
         menuOpen = false
@@ -659,8 +713,19 @@ class PlayerActivity : Activity() {
         val down = e.action == KeyEvent.ACTION_DOWN
         val up = e.action == KeyEvent.ACTION_UP
         if (code == KeyEvent.KEYCODE_BACK) {
+            if (down && e.repeatCount == 0) {
+                // Tenuto premuto qualche secondo: il menu nascosto (anche da qui si può aggiornare l'app)
+                longBack = false
+                h.removeCallbacks(longBackRunnable)
+                h.postDelayed(longBackRunnable, 900)
+            }
             if (up) {
-                if (menuOpen) closeMenu() else leave()
+                h.removeCallbacks(longBackRunnable)
+                if (longBack) {
+                    longBack = false // il menu si è già aperto: non si esce dal video
+                } else if (hiddenMenu?.isShowing == true) {
+                    hiddenMenu?.dismiss()
+                } else if (menuOpen) closeMenu() else leave()
             }
             return true
         }
