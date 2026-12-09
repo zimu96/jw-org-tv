@@ -724,12 +724,23 @@ class MainActivity : Activity() {
             }
             setOnClickListener { action() }
         }
+        // Dopo aver rifatto le voci la voce premuta non c'è più e Android darebbe il focus alla pagina: lo si rimette alle voci
+        fun focusAlleVoci(daIndice: Int) {
+            fun prova() {
+                if (menu.visibility != View.VISIBLE) return
+                (l.getChildAt(daIndice) ?: l.getChildAt(0))?.requestFocus()
+            }
+            prova()
+            l.post { if (menu.visibility == View.VISIBLE && l.findFocus() == null) prova() }
+            l.postDelayed({ if (menu.visibility == View.VISIBLE && l.findFocus() == null) prova() }, 120)
+        }
         fun diagnostica() {
             l.removeAllViews()
             l.addView(item("‹ Torna al menu") { menuPrincipale?.invoke() })
             l.addView(item("Aggiorna la fila della schermata iniziale") { hideMenu(); toast("Aggiorno la fila…"); HomeChannel.publishLatest(this, force = true) { toast(it) } })
             l.addView(item("Stato della fila") { hideMenu(); showFilaStatus() })
             l.addView(item("Tempi di avvio dei video") { hideMenu(); showTempi() })
+            focusAlleVoci(0)
         }
         fun principale() {
             l.removeAllViews()
@@ -744,6 +755,8 @@ class MainActivity : Activity() {
             l.addView(arrowItem)
             l.addView(item("Diagnostica") { diagnostica() })
             l.addView(item("Esci") { hideMenu(); askExit() })
+            // Tornando dal sottomenu il focus riparte dalla voce «Diagnostica»
+            focusAlleVoci(l.childCount - 2)
         }
         menuPrincipale = { principale() }
         principale()
